@@ -1,0 +1,10 @@
+{
+    "type": "nostromo",
+    "target": "esp32s3",
+    "builds": [
+        {
+            "name": "nostromo",
+            "sdkconfig_append": []
+        }
+    ]
+}
