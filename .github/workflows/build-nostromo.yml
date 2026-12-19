@@ -2,6 +2,14 @@ name: Build NOSTROMO Firmware
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - nostromo-custom
+    paths:
+      - 'main/boards/nostromo/**'
+      - 'main/CMakeLists.txt'
+      - 'main/Kconfig.projbuild'
+      - '.github/workflows/build-nostromo.yml'
 
 permissions:
   contents: read
