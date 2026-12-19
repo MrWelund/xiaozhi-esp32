@@ -1,0 +1,30 @@
+name: Build NOSTROMO Firmware
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build NOSTROMO (ESP32-S3)
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build Russian firmware
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          python scripts/build.py nostromo --language ru-RU
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: NOSTROMO-ESP32-S3
+          path: build/merged-binary.bin
+          if-no-files-found: error
