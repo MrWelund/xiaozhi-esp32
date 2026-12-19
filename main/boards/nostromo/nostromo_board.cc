@@ -11,8 +11,47 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
 #include <esp_lcd_gc9a01.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <cmath>
+#include <vector>
 
-#define TAG "NOSTROMO"
+#define TAG "NOSTROMO_AUDIO_TEST"
+
+class NostromoDiagnosticCodec : public NoAudioCodecSimplex {
+public:
+    NostromoDiagnosticCodec() :
+        NoAudioCodecSimplex(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
+            AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK,
+            AUDIO_I2S_SPK_GPIO_DOUT,
+            AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS,
+            AUDIO_I2S_MIC_GPIO_DIN) {}
+
+    void Start() override {
+        AudioCodec::Start();
+        output_volume_ = 25;
+        EnableOutput(true);
+        xTaskCreate([](void* arg) {
+            auto* self = static_cast<NostromoDiagnosticCodec*>(arg);
+            constexpr int kRate = AUDIO_OUTPUT_SAMPLE_RATE;
+            constexpr int kBlock = 240;
+            constexpr float kFrequency = 440.0f;
+            constexpr float kAmplitude = 1800.0f;
+            std::vector<int16_t> samples(kBlock);
+            uint32_t phase = 0;
+            const float phase_step = 2.0f * 3.14159265358979323846f * kFrequency / kRate;
+            ESP_LOGI(TAG, "Starting 440 Hz diagnostic tone at low level");
+            while (true) {
+                for (int i = 0; i < kBlock; ++i) {
+                    samples[i] = static_cast<int16_t>(kAmplitude * sinf(phase * phase_step));
+                    ++phase;
+                }
+                self->OutputData(samples);
+                vTaskDelay(pdMS_TO_TICKS(10));
+            }
+        }, "nostromo_tone", 4096, this, 5, nullptr);
+    }
+};
 
 class NostromoBoard : public WifiBoard {
 private:
@@ -60,7 +99,6 @@ private:
             DISPLAY_WIDTH, DISPLAY_HEIGHT,
             DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
             false, false, false);
-
         ESP_LOGI(TAG, "GC9A01 display initialized");
     }
 
@@ -77,25 +115,18 @@ private:
 
 public:
     NostromoBoard() : boot_button_(BOOT_BUTTON_GPIO) {
-        ESP_LOGI(TAG, "Initializing NOSTROMO");
+        ESP_LOGI(TAG, "Initializing NOSTROMO AUDIO DIAGNOSTIC");
         InitializeSpi();
         InitializeDisplay();
         InitializeButtons();
     }
 
     virtual AudioCodec* GetAudioCodec() override {
-        static NoAudioCodecSimplex audio_codec(
-            AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
-            AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK,
-            AUDIO_I2S_SPK_GPIO_DOUT,
-            AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS,
-            AUDIO_I2S_MIC_GPIO_DIN);
+        static NostromoDiagnosticCodec audio_codec;
         return &audio_codec;
     }
 
-    virtual Display* GetDisplay() override {
-        return display_;
-    }
+    virtual Display* GetDisplay() override { return display_; }
 };
 
 DECLARE_BOARD(NostromoBoard);
