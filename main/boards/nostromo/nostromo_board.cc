@@ -11,8 +11,6 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
 #include <esp_lcd_gc9a01.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 #include <cmath>
 #include <vector>
 
@@ -29,27 +27,33 @@ public:
 
     void Start() override {
         AudioCodec::Start();
-        output_volume_ = 25;
+        output_volume_ = 70;
         EnableOutput(true);
-        xTaskCreate([](void* arg) {
-            auto* self = static_cast<NostromoDiagnosticCodec*>(arg);
-            constexpr int kRate = AUDIO_OUTPUT_SAMPLE_RATE;
-            constexpr int kBlock = 240;
-            constexpr float kFrequency = 440.0f;
-            constexpr float kAmplitude = 1800.0f;
-            std::vector<int16_t> samples(kBlock);
-            uint32_t phase = 0;
-            const float phase_step = 2.0f * 3.14159265358979323846f * kFrequency / kRate;
-            ESP_LOGI(TAG, "Starting 440 Hz diagnostic tone at low level");
-            while (true) {
-                for (int i = 0; i < kBlock; ++i) {
-                    samples[i] = static_cast<int16_t>(kAmplitude * sinf(phase * phase_step));
-                    ++phase;
+
+        // Play a finite tone synchronously during codec initialization.
+        // AudioService playback tasks have not started yet, so there is
+        // exactly one I2S writer during this diagnostic signal.
+        constexpr int kRate = AUDIO_OUTPUT_SAMPLE_RATE;
+        constexpr int kBlock = 240;
+        constexpr int kTotalSamples = kRate;  // one second
+        constexpr float kFrequency = 440.0f;
+        constexpr float kAmplitude = 8000.0f;
+        std::vector<int16_t> samples(kBlock);
+        float phase = 0.0f;
+        const float phase_step = 2.0f * 3.14159265358979323846f * kFrequency / kRate;
+
+        ESP_LOGI(TAG, "Playing isolated 440 Hz diagnostic tone for one second");
+        for (int offset = 0; offset < kTotalSamples; offset += kBlock) {
+            for (int i = 0; i < kBlock; ++i) {
+                samples[i] = static_cast<int16_t>(kAmplitude * sinf(phase));
+                phase += phase_step;
+                if (phase >= 2.0f * 3.14159265358979323846f) {
+                    phase -= 2.0f * 3.14159265358979323846f;
                 }
-                self->OutputData(samples);
-                vTaskDelay(pdMS_TO_TICKS(10));
             }
-        }, "nostromo_tone", 4096, this, 5, nullptr);
+            OutputData(samples);
+        }
+        ESP_LOGI(TAG, "Diagnostic tone finished; normal audio service can start");
     }
 };
 
