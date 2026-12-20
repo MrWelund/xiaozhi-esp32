@@ -30,30 +30,36 @@ public:
         output_volume_ = 70;
         EnableOutput(true);
 
-        // Play a finite tone synchronously during codec initialization.
-        // AudioService playback tasks have not started yet, so there is
-        // exactly one I2S writer during this diagnostic signal.
+        // Bypass AudioCodec::OutputData/NoAudioCodec::Write completely.
+        // Send signed 16-bit PCM left-aligned in 32-bit I2S words directly.
         constexpr int kRate = AUDIO_OUTPUT_SAMPLE_RATE;
         constexpr int kBlock = 240;
-        constexpr int kTotalSamples = kRate;  // one second
+        constexpr int kTotalSamples = kRate;
         constexpr float kFrequency = 440.0f;
-        constexpr float kAmplitude = 8000.0f;
-        std::vector<int16_t> samples(kBlock);
+        constexpr float kAmplitude = 3000.0f;
+        std::vector<int32_t> raw_i2s(kBlock);
         float phase = 0.0f;
         const float phase_step = 2.0f * 3.14159265358979323846f * kFrequency / kRate;
+        size_t bytes_written = 0;
 
-        ESP_LOGI(TAG, "Playing isolated 440 Hz diagnostic tone for one second");
+        ESP_LOGI(TAG, "Playing raw I2S 440 Hz tone (bypassing PCM volume scaling)");
         for (int offset = 0; offset < kTotalSamples; offset += kBlock) {
             for (int i = 0; i < kBlock; ++i) {
-                samples[i] = static_cast<int16_t>(kAmplitude * sinf(phase));
+                const int16_t pcm = static_cast<int16_t>(kAmplitude * sinf(phase));
+                raw_i2s[i] = static_cast<int32_t>(pcm) * 65536;
                 phase += phase_step;
                 if (phase >= 2.0f * 3.14159265358979323846f) {
                     phase -= 2.0f * 3.14159265358979323846f;
                 }
             }
-            OutputData(samples);
+            bytes_written = 0;
+            ESP_ERROR_CHECK(i2s_channel_write(tx_handle_, raw_i2s.data(),
+                raw_i2s.size() * sizeof(int32_t), &bytes_written, portMAX_DELAY));
+            if (bytes_written != raw_i2s.size() * sizeof(int32_t)) {
+                ESP_LOGE(TAG, "Raw I2S short write: %u bytes", (unsigned)bytes_written);
+            }
         }
-        ESP_LOGI(TAG, "Diagnostic tone finished; normal audio service can start");
+        ESP_LOGI(TAG, "Raw I2S diagnostic tone finished");
     }
 };
 
