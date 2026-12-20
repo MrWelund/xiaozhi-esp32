@@ -219,9 +219,16 @@ int NoAudioCodec::Write(const int16_t* data, int samples) {
     std::lock_guard<std::mutex> lock(data_if_mutex_);
     std::vector<int32_t> buffer(samples);
 
-    // output_volume_: 0-100
-    // volume_factor_: 0-65536
-    int32_t volume_factor = pow(double(output_volume_) / 100.0, 2) * 65536;
+    // Diagnostic build: use linear Q16 volume scaling to isolate the
+    // previous quadratic volume curve from the PCM-to-I2S conversion.
+    // Keep the user's configured 0-100 output volume.
+    int32_t volume_factor = (int32_t(output_volume_) * 65536) / 100;
+    static bool logged_volume_mode = false;
+    if (!logged_volume_mode) {
+        ESP_LOGW(TAG, "AUDIO DIAGNOSTIC: linear PCM volume scaling enabled (volume=%d, factor=%ld)",
+                 output_volume_, (long)volume_factor);
+        logged_volume_mode = true;
+    }
     for (int i = 0; i < samples; i++) {
         int64_t temp = int64_t(data[i]) * volume_factor; // 使用 int64_t 进行乘法运算
         if (temp > INT32_MAX) {
