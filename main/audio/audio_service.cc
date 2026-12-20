@@ -324,6 +324,12 @@ void AudioService::AudioInputTask() {
 }
 
 void AudioService::AudioOutputTask() {
+    // Diagnostic-only PCM level monitor: inspect decoded audio immediately before I2S output.
+    uint32_t pcm_blocks = 0;
+    uint64_t pcm_samples = 0;
+    uint64_t pcm_rail_samples = 0;
+    uint32_t pcm_peak = 0;
+
     while (true) {
         std::unique_lock<std::mutex> lock(audio_queue_mutex_);
         audio_queue_cv_.wait(
@@ -346,6 +352,31 @@ void AudioService::AudioOutputTask() {
 
         if (task.playback_id != 0 && callbacks_.on_playback_progress) {
             callbacks_.on_playback_progress(task.playback_id, task.media_position_ms);
+        }
+
+        // Measure PCM without modifying it. A rail sample is within 1.5% of int16 full scale.
+        for (const int16_t sample : task.pcm) {
+            const int32_t magnitude = sample < 0 ? -static_cast<int32_t>(sample)
+                                                 : static_cast<int32_t>(sample);
+            if (static_cast<uint32_t>(magnitude) > pcm_peak) {
+                pcm_peak = static_cast<uint32_t>(magnitude);
+            }
+            if (magnitude >= 32256) {
+                ++pcm_rail_samples;
+            }
+        }
+        pcm_samples += task.pcm.size();
+        ++pcm_blocks;
+        if (pcm_blocks >= 10) {
+            ESP_LOGI(TAG,
+                     "PCM monitor (10 blocks): peak=%lu/32767, near_rail=%llu/%llu samples",
+                     (unsigned long)pcm_peak,
+                     (unsigned long long)pcm_rail_samples,
+                     (unsigned long long)pcm_samples);
+            pcm_blocks = 0;
+            pcm_samples = 0;
+            pcm_rail_samples = 0;
+            pcm_peak = 0;
         }
 
         codec_->OutputData(task.pcm);
