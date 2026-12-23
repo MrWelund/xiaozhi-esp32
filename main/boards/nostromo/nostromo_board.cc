@@ -231,14 +231,14 @@ private:
         ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_));
         ESP_ERROR_CHECK(esp_lcd_panel_init(panel_));
         ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel_, true));
-        ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel_, false, false));
+        ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel_, true, false));
         ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel_, false));
         ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, true));
 
         display_ = new NostromoAuraDisplay(panel_io_, panel_,
             DISPLAY_WIDTH, DISPLAY_HEIGHT,
             DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
-            false, false, false);
+            true, false, false);
 
         ESP_LOGI(TAG, "GC9A01 display initialized");
     }
