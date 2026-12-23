@@ -115,10 +115,12 @@ private:
         localtime_r(&now, &local);
 
         char time_text[8];
-        char date_text[24];
+        char date_text[40];
         std::snprintf(time_text, sizeof(time_text), "%02d:%02d", local.tm_hour, local.tm_min);
-        std::snprintf(date_text, sizeof(date_text), "%02d.%02d.%04d",
-                      local.tm_mday, local.tm_mon + 1, local.tm_year + 1900);
+        std::snprintf(date_text, sizeof(date_text), "%02u.%02u.%04u",
+                      static_cast<unsigned>(local.tm_mday),
+                      static_cast<unsigned>(local.tm_mon + 1),
+                      static_cast<unsigned>(local.tm_year + 1900));
 
         const uint32_t minute_key = static_cast<uint32_t>(local.tm_yday * 24 + local.tm_hour) * 60u
                                   + static_cast<uint32_t>(local.tm_min);
