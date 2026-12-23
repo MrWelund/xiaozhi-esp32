@@ -160,6 +160,7 @@ public:
         lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
         // Replace the stock chat layout with a dedicated, minimal round-screen face.
+        SetHideSubtitle(true);  // Keep Xiaozhi voice/chat text off the custom clock face.
         if (container_) lv_obj_add_flag(container_, LV_OBJ_FLAG_HIDDEN);
         if (top_bar_) lv_obj_add_flag(top_bar_, LV_OBJ_FLAG_HIDDEN);
         if (status_bar_) lv_obj_add_flag(status_bar_, LV_OBJ_FLAG_HIDDEN);
