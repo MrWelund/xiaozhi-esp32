@@ -4,6 +4,7 @@
 #include "application.h"
 #include "button.h"
 #include "config.h"
+#include "device_state.h"
 
 #include <esp_log.h>
 #include <driver/spi_common.h>
@@ -11,8 +12,183 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
 #include <esp_lcd_gc9a01.h>
+#include <lvgl.h>
+
+#include <cmath>
+#include <ctime>
+#include <cstdio>
 
 #define TAG "NOSTROMO"
+
+// The UI is deliberately isolated from the audio path. It uses the existing
+// SpiLcdDisplay/LVGL port and only reads the application state.
+class NostromoAuraDisplay : public SpiLcdDisplay {
+private:
+    lv_obj_t* aura_[3] = {nullptr, nullptr, nullptr};
+    lv_obj_t* clock_label_ = nullptr;
+    lv_obj_t* date_label_ = nullptr;
+    lv_timer_t* animation_timer_ = nullptr;
+    lv_timer_t* clock_timer_ = nullptr;
+
+    float color_r_ = 8.0f;
+    float color_g_ = 55.0f;
+    float color_b_ = 35.0f;
+    float target_r_ = 8.0f;
+    float target_g_ = 55.0f;
+    float target_b_ = 35.0f;
+    uint32_t clock_minute_ = UINT32_MAX;
+
+    void SetTargetColor() {
+        const auto state = Application::GetInstance().GetDeviceState();
+
+        // Listening is intentionally the highest-priority visual state.
+        if (state == kDeviceStateListening) {
+            target_r_ = 30; target_g_ = 245; target_b_ = 115;       // green
+        } else if (state == kDeviceStateSpeaking || state == kDeviceStateNotifying) {
+            target_r_ = 45; target_g_ = 165; target_b_ = 255;       // blue
+        } else if (state == kDeviceStateConnecting ||
+                   state == kDeviceStateActivating ||
+                   state == kDeviceStateStarting) {
+            target_r_ = 245; target_g_ = 55; target_b_ = 45;        // thinking / connecting
+        } else if (state == kDeviceStateFatalError) {
+            target_r_ = 255; target_g_ = 185; target_b_ = 35;       // warning
+        } else if (state == kDeviceStateWifiConfiguring ||
+                   state == kDeviceStateAudioTesting) {
+            target_r_ = 190; target_g_ = 115; target_b_ = 255;      // setup
+        } else {
+            target_r_ = 8; target_g_ = 55; target_b_ = 35;          // quiet / standby
+        }
+    }
+
+    static void AnimationTick(lv_timer_t* timer) {
+        auto* self = static_cast<NostromoAuraDisplay*>(lv_timer_get_user_data(timer));
+        self->RenderAura();
+    }
+
+    void RenderAura() {
+        SetTargetColor();
+
+        // A one-second eased color transition, without a blocking delay.
+        constexpr float blend = 0.055f;
+        color_r_ += (target_r_ - color_r_) * blend;
+        color_g_ += (target_g_ - color_g_) * blend;
+        color_b_ += (target_b_ - color_b_) * blend;
+
+        const auto state = Application::GetInstance().GetDeviceState();
+        const bool listening = state == kDeviceStateListening;
+        const bool voice = listening && Application::GetInstance().IsVoiceDetected();
+        const float t = static_cast<float>(esp_timer_get_time()) / 1000000.0f;
+        const float pulse = voice ? 1.0f : 0.0f;
+
+        for (int i = 0; i < 3; ++i) {
+            if (aura_[i] == nullptr) continue;
+            const float phase = t * (voice ? 4.2f : 1.05f) + i * 1.8f;
+            const float wave = std::sin(phase);
+            const int base = 218 - i * 31;
+            const int size = base + static_cast<int>(wave * (voice ? 5.0f : 2.5f));
+            const int offset = static_cast<int>(std::sin(phase * 0.73f) * (voice ? 3.0f : 1.5f));
+            const int opacity = (i == 0 ? 150 : (i == 1 ? 105 : 70)) +
+                                static_cast<int>((wave + 1.0f) * (voice ? 24.0f : 10.0f));
+            lv_obj_set_size(aura_[i], size, size);
+            lv_obj_set_pos(aura_[i], (DISPLAY_WIDTH - size) / 2 + offset,
+                           (DISPLAY_HEIGHT - size) / 2 - offset);
+            lv_obj_set_style_border_color(
+                aura_[i],
+                lv_color_make(static_cast<uint8_t>(color_r_),
+                              static_cast<uint8_t>(color_g_),
+                              static_cast<uint8_t>(color_b_)), 0);
+            lv_obj_set_style_border_opa(aura_[i],
+                static_cast<lv_opa_t>(std::clamp(opacity + static_cast<int>(pulse * 18.0f),
+                                                 0, 255)), 0);
+        }
+    }
+
+    static void ClockTick(lv_timer_t* timer) {
+        auto* self = static_cast<NostromoAuraDisplay*>(lv_timer_get_user_data(timer));
+        self->UpdateClock();
+    }
+
+    void UpdateClock() {
+        std::time_t now = std::time(nullptr);
+        std::tm local{};
+        localtime_r(&now, &local);
+
+        char time_text[8];
+        char date_text[24];
+        std::snprintf(time_text, sizeof(time_text), "%02d:%02d", local.tm_hour, local.tm_min);
+        std::snprintf(date_text, sizeof(date_text), "%02d.%02d.%04d",
+                      local.tm_mday, local.tm_mon + 1, local.tm_year + 1900);
+
+        const uint32_t minute_key = static_cast<uint32_t>(local.tm_yday * 24 + local.tm_hour) * 60u
+                                  + static_cast<uint32_t>(local.tm_min);
+        if (minute_key != clock_minute_) {
+            if (clock_label_ != nullptr) lv_label_set_text(clock_label_, time_text);
+            if (date_label_ != nullptr) lv_label_set_text(date_label_, date_text);
+            clock_minute_ = minute_key;
+        }
+    }
+
+public:
+    NostromoAuraDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel,
+                        int width, int height, int offset_x, int offset_y,
+                        bool mirror_x, bool mirror_y, bool swap_xy)
+        : SpiLcdDisplay(panel_io, panel, width, height, offset_x, offset_y,
+                        mirror_x, mirror_y, swap_xy) {}
+
+    ~NostromoAuraDisplay() override {
+        if (animation_timer_ != nullptr) lv_timer_del(animation_timer_);
+        if (clock_timer_ != nullptr) lv_timer_del(clock_timer_);
+    }
+
+    void SetupUI() override {
+        SpiLcdDisplay::SetupUI();
+        DisplayLockGuard lock(this);
+        if (!lock) return;
+
+        auto* screen = lv_screen_active();
+        lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+
+        // Replace the stock chat layout with a dedicated, minimal round-screen face.
+        if (container_) lv_obj_add_flag(container_, LV_OBJ_FLAG_HIDDEN);
+        if (status_bar_) lv_obj_add_flag(status_bar_, LV_OBJ_FLAG_HIDDEN);
+        if (emoji_image_) lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+        if (emoji_label_) lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+        if (low_battery_popup_) lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
+
+        for (int i = 0; i < 3; ++i) {
+            aura_[i] = lv_obj_create(screen);
+            const int size = 218 - i * 31;
+            lv_obj_set_size(aura_[i], size, size);
+            lv_obj_center(aura_[i]);
+            lv_obj_set_style_radius(aura_[i], LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(aura_[i], LV_OPA_TRANSP, 0);
+            lv_obj_set_style_border_width(aura_[i], i == 0 ? 10 : (i == 1 ? 6 : 3), 0);
+            lv_obj_set_style_border_color(aura_[i], lv_color_make(8, 55, 35), 0);
+            lv_obj_set_style_border_opa(aura_[i], i == 0 ? 150 : (i == 1 ? 105 : 70), 0);
+            lv_obj_set_style_pad_all(aura_[i], 0, 0);
+            lv_obj_clear_flag(aura_[i], LV_OBJ_FLAG_SCROLLABLE);
+        }
+
+        clock_label_ = lv_label_create(screen);
+        lv_obj_set_style_text_color(clock_label_, lv_color_white(), 0);
+        lv_obj_set_style_text_font(clock_label_, LV_FONT_DEFAULT, 0);
+        lv_obj_center(clock_label_);
+        lv_label_set_text(clock_label_, "--:--");
+
+        date_label_ = lv_label_create(screen);
+        lv_obj_set_style_text_color(date_label_, lv_color_make(115, 145, 135), 0);
+        lv_obj_set_style_text_font(date_label_, LV_FONT_DEFAULT, 0);
+        lv_obj_align(date_label_, LV_ALIGN_CENTER, 0, 25);
+        lv_label_set_text(date_label_, "");
+
+        UpdateClock();
+        RenderAura();
+        animation_timer_ = lv_timer_create(AnimationTick, 50, this);
+        clock_timer_ = lv_timer_create(ClockTick, 1000, this);
+        ESP_LOGI(TAG, "Liquid Aura UI initialized");
+    }
+};
 
 class NostromoBoard : public WifiBoard {
 private:
@@ -56,7 +232,7 @@ private:
         ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel_, false));
         ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, true));
 
-        display_ = new SpiLcdDisplay(panel_io_, panel_,
+        display_ = new NostromoAuraDisplay(panel_io_, panel_,
             DISPLAY_WIDTH, DISPLAY_HEIGHT,
             DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
             false, false, false);
