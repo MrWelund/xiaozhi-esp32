@@ -14,6 +14,7 @@
 #include <esp_lcd_gc9a01.h>
 #include <lvgl.h>
 
+#include <algorithm>
 #include <cmath>
 #include <ctime>
 #include <cstdio>
