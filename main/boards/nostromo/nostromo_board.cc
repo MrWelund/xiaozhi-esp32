@@ -144,6 +144,12 @@ public:
         if (clock_timer_ != nullptr) lv_timer_del(clock_timer_);
     }
 
+    // Nostromo uses a dedicated clock/ring face; do not render Xiaozhi chat subtitles.
+    void SetChatMessage(const char* role, const char* content) override {
+        (void)role;
+        (void)content;
+    }
+
     void SetupUI() override {
         SpiLcdDisplay::SetupUI();
         DisplayLockGuard lock(this);
