@@ -25,18 +25,18 @@
 // SpiLcdDisplay/LVGL port and only reads the application state.
 class NostromoAuraDisplay : public SpiLcdDisplay {
 private:
-    lv_obj_t* aura_[3] = {nullptr, nullptr, nullptr};
+    lv_obj_t* aura_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_obj_t* clock_label_ = nullptr;
     lv_obj_t* date_label_ = nullptr;
     lv_timer_t* animation_timer_ = nullptr;
     lv_timer_t* clock_timer_ = nullptr;
 
-    float color_r_ = 8.0f;
-    float color_g_ = 55.0f;
-    float color_b_ = 35.0f;
-    float target_r_ = 8.0f;
-    float target_g_ = 55.0f;
-    float target_b_ = 35.0f;
+    float color_r_ = 20.0f;
+    float color_g_ = 210.0f;
+    float color_b_ = 175.0f;
+    float target_r_ = 20.0f;
+    float target_g_ = 210.0f;
+    float target_b_ = 175.0f;
     uint32_t clock_minute_ = UINT32_MAX;
 
     void SetTargetColor() {
@@ -44,7 +44,7 @@ private:
 
         // Listening is intentionally the highest-priority visual state.
         if (state == kDeviceStateListening) {
-            target_r_ = 30; target_g_ = 245; target_b_ = 115;       // green
+            target_r_ = 245; target_g_ = 45; target_b_ = 65;        // red listening
         } else if (state == kDeviceStateSpeaking || state == kDeviceStateNotifying) {
             target_r_ = 45; target_g_ = 165; target_b_ = 255;       // blue
         } else if (state == kDeviceStateConnecting ||
@@ -57,7 +57,7 @@ private:
                    state == kDeviceStateAudioTesting) {
             target_r_ = 190; target_g_ = 115; target_b_ = 255;      // setup
         } else {
-            target_r_ = 8; target_g_ = 55; target_b_ = 35;          // quiet / standby
+            target_r_ = 20; target_g_ = 210; target_b_ = 175;        // cyan idle
         }
     }
 
@@ -81,18 +81,19 @@ private:
         const float t = static_cast<float>(esp_timer_get_time()) / 1000000.0f;
         const float pulse = voice ? 1.0f : 0.0f;
 
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 5; ++i) {
             if (aura_[i] == nullptr) continue;
-            const float phase = t * (voice ? 4.2f : 1.05f) + i * 1.8f;
+            const float phase = t * (voice ? 3.8f : 0.72f) + i * 1.17f;
             const float wave = std::sin(phase);
-            const int base = 218 - i * 31;
-            const int size = base + static_cast<int>(wave * (voice ? 5.0f : 2.5f));
-            const int offset = static_cast<int>(std::sin(phase * 0.73f) * (voice ? 3.0f : 1.5f));
-            const int opacity = (i == 0 ? 150 : (i == 1 ? 105 : 70)) +
-                                static_cast<int>((wave + 1.0f) * (voice ? 24.0f : 10.0f));
+            const int base = 226 - i * 12;
+            const int size = base + static_cast<int>(wave * (voice ? 4.0f : 2.0f));
+            const int offset_x = static_cast<int>(std::sin(phase * 0.73f) * (voice ? 3.0f : 1.2f));
+            const int offset_y = static_cast<int>(std::cos(phase * 0.61f) * (voice ? 2.5f : 1.0f));
+            const int opacity = (i == 0 ? 105 : (i == 1 ? 82 : (i == 2 ? 58 : 34))) +
+                                static_cast<int>((wave + 1.0f) * (voice ? 22.0f : 9.0f));
             lv_obj_set_size(aura_[i], size, size);
-            lv_obj_set_pos(aura_[i], (DISPLAY_WIDTH - size) / 2 + offset,
-                           (DISPLAY_HEIGHT - size) / 2 - offset);
+            lv_obj_set_pos(aura_[i], (DISPLAY_WIDTH - size) / 2 + offset_x,
+                           (DISPLAY_HEIGHT - size) / 2 + offset_y);
             lv_obj_set_style_border_color(
                 aura_[i],
                 lv_color_make(static_cast<uint8_t>(color_r_),
@@ -159,16 +160,16 @@ public:
         if (emoji_label_) lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
         if (low_battery_popup_) lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
 
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 5; ++i) {
             aura_[i] = lv_obj_create(screen);
-            const int size = 218 - i * 31;
+            const int size = 226 - i * 12;
             lv_obj_set_size(aura_[i], size, size);
             lv_obj_center(aura_[i]);
             lv_obj_set_style_radius(aura_[i], LV_RADIUS_CIRCLE, 0);
             lv_obj_set_style_bg_opa(aura_[i], LV_OPA_TRANSP, 0);
-            lv_obj_set_style_border_width(aura_[i], i == 0 ? 10 : (i == 1 ? 6 : 3), 0);
-            lv_obj_set_style_border_color(aura_[i], lv_color_make(8, 55, 35), 0);
-            lv_obj_set_style_border_opa(aura_[i], i == 0 ? 150 : (i == 1 ? 105 : 70), 0);
+            lv_obj_set_style_border_width(aura_[i], i == 0 ? 3 : (i == 1 ? 2 : 1), 0);
+            lv_obj_set_style_border_color(aura_[i], lv_color_make(20, 210, 175), 0);
+            lv_obj_set_style_border_opa(aura_[i], i == 0 ? 105 : (i == 1 ? 82 : 50), 0);
             lv_obj_set_style_pad_all(aura_[i], 0, 0);
             lv_obj_clear_flag(aura_[i], LV_OBJ_FLAG_SCROLLABLE);
         }
@@ -176,13 +177,15 @@ public:
         clock_label_ = lv_label_create(screen);
         lv_obj_set_style_text_color(clock_label_, lv_color_white(), 0);
         lv_obj_set_style_text_font(clock_label_, LV_FONT_DEFAULT, 0);
-        lv_obj_center(clock_label_);
+        lv_obj_set_style_transform_zoom(clock_label_, 512, 0);
+        lv_obj_align(clock_label_, LV_ALIGN_CENTER, 0, -10);
         lv_label_set_text(clock_label_, "--:--");
 
         date_label_ = lv_label_create(screen);
         lv_obj_set_style_text_color(date_label_, lv_color_make(115, 145, 135), 0);
         lv_obj_set_style_text_font(date_label_, LV_FONT_DEFAULT, 0);
-        lv_obj_align(date_label_, LV_ALIGN_CENTER, 0, 25);
+        lv_obj_set_style_transform_zoom(date_label_, 384, 0);
+        lv_obj_align(date_label_, LV_ALIGN_CENTER, 0, 30);
         lv_label_set_text(date_label_, "");
 
         UpdateClock();
