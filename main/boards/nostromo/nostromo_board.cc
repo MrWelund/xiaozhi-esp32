@@ -29,6 +29,7 @@ private:
     lv_obj_t* aura_[7] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_obj_t* clock_label_ = nullptr;
     lv_obj_t* date_label_ = nullptr;
+    lv_obj_t* processing_glow_[13] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_obj_t* processing_wave_[13] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_timer_t* animation_timer_ = nullptr;
     lv_timer_t* clock_timer_ = nullptr;
@@ -105,22 +106,30 @@ private:
             else lv_obj_clear_flag(clock_label_, LV_OBJ_FLAG_HIDDEN);
         }
         for (int i = 0; i < 13; ++i) {
-            if (processing_wave_[i] == nullptr) continue;
+            if (processing_wave_[i] == nullptr || processing_glow_[i] == nullptr) continue;
             if (!thinking && !connecting) {
                 lv_obj_add_flag(processing_wave_[i], LV_OBJ_FLAG_HIDDEN);
+                lv_obj_add_flag(processing_glow_[i], LV_OBJ_FLAG_HIDDEN);
                 continue;
             }
+            lv_obj_clear_flag(processing_glow_[i], LV_OBJ_FLAG_HIDDEN);
             lv_obj_clear_flag(processing_wave_[i], LV_OBJ_FLAG_HIDDEN);
             const float position = static_cast<float>(i) - 6.0f;
             const float envelope = 0.35f + 0.65f *
                 (1.0f - std::fabs(position) / 5.0f);
             const float wave = 0.5f + 0.5f *
                 std::sin(t * (thinking ? 4.1f : 5.0f) - position * 0.62f);
+            const float shimmer = 0.5f + 0.5f * std::sin(t * 2.2f + position * 0.9f);
             const int height = 5 + static_cast<int>(wave * (thinking ? 29.0f : 23.0f) * envelope);
             const int x = (DISPLAY_WIDTH - 13 * 8) / 2 + i * 8;
-            lv_obj_set_size(processing_wave_[i], 4, height);
-            lv_obj_set_pos(processing_wave_[i], x, (DISPLAY_HEIGHT - height) / 2 - 10);
-            lv_obj_set_style_bg_color(processing_wave_[i], thinking ? lv_color_make(70, 155, 255) : ring_color, 0);
+            const lv_color_t wave_color = thinking ? lv_color_make(75, 165, 255) : ring_color;
+            lv_obj_set_size(processing_glow_[i], 12, height + 8);
+            lv_obj_set_pos(processing_glow_[i], x - 4, (DISPLAY_HEIGHT - height) / 2 - 14);
+            lv_obj_set_style_bg_color(processing_glow_[i], wave_color, 0);
+            lv_obj_set_style_bg_opa(processing_glow_[i], static_cast<lv_opa_t>((thinking ? 42.0f : 28.0f) + shimmer * 18.0f), 0);
+            lv_obj_set_size(processing_wave_[i], 3, height);
+            lv_obj_set_pos(processing_wave_[i], x + 1, (DISPLAY_HEIGHT - height) / 2 - 10);
+            lv_obj_set_style_bg_color(processing_wave_[i], lv_color_make(190, 225, 255), 0);
             lv_obj_set_style_bg_opa(processing_wave_[i], LV_OPA_COVER, 0);
         }
 
@@ -248,6 +257,15 @@ public:
         // Nine slim bars form a broken, breathing waveform while the
         // audio channel is connecting. They are hidden in every other state.
         for (int i = 0; i < 13; ++i) {
+            processing_glow_[i] = lv_obj_create(screen);
+            lv_obj_set_size(processing_glow_[i], 12, 16);
+            lv_obj_set_style_radius(processing_glow_[i], LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(processing_glow_[i], lv_color_make(65, 145, 255), 0);
+            lv_obj_set_style_bg_opa(processing_glow_[i], 34, 0);
+            lv_obj_set_style_border_width(processing_glow_[i], 0, 0);
+            lv_obj_clear_flag(processing_glow_[i], LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_add_flag(processing_glow_[i], LV_OBJ_FLAG_HIDDEN);
+
             processing_wave_[i] = lv_obj_create(screen);
             lv_obj_set_size(processing_wave_[i], 4, 8);
             lv_obj_set_style_radius(processing_wave_[i], LV_RADIUS_CIRCLE, 0);
