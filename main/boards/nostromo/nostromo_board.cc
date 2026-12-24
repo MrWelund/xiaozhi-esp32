@@ -29,8 +29,10 @@ private:
     lv_obj_t* aura_[7] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_obj_t* clock_label_ = nullptr;
     lv_obj_t* date_label_ = nullptr;
-    lv_obj_t* processing_glow_[13] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
-    lv_obj_t* processing_wave_[13] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    static constexpr uint32_t WAVE_POINT_COUNT = 37;
+    lv_obj_t* wave_lines_[3] = {nullptr, nullptr, nullptr};
+    lv_point_precise_t wave_points_[3][WAVE_POINT_COUNT] = {};
+    float last_tick_seconds_ = 0.0f;
     lv_timer_t* animation_timer_ = nullptr;
     lv_timer_t* clock_timer_ = nullptr;
 
@@ -46,24 +48,19 @@ private:
     void SetTargetColor() {
         const auto state = Application::GetInstance().GetDeviceState();
 
-        // Listening is intentionally the highest-priority visual state.
+        // A user message marks the processing interval. Listening is red,
+        // processing remains emerald, and the assistant response is blue.
         if (state == kDeviceStateListening) {
-            target_r_ = 245; target_g_ = 45; target_b_ = 65;        // red listening
-        } else if (waiting_for_reply_.load() && state == kDeviceStateListening) {
-            target_r_ = 65; target_g_ = 125; target_b_ = 255;       // electric blue: waiting for reply
+            target_r_ = 245; target_g_ = 42; target_b_ = 58;
         } else if (state == kDeviceStateSpeaking || state == kDeviceStateNotifying) {
-            target_r_ = 45; target_g_ = 165; target_b_ = 255;       // blue
-        } else if (state == kDeviceStateConnecting ||
-                   state == kDeviceStateActivating ||
-                   state == kDeviceStateStarting) {
-            target_r_ = 245; target_g_ = 55; target_b_ = 45;        // thinking / connecting
+            target_r_ = 42; target_g_ = 155; target_b_ = 255;
         } else if (state == kDeviceStateFatalError) {
-            target_r_ = 255; target_g_ = 185; target_b_ = 35;       // warning
-        } else if (state == kDeviceStateWifiConfiguring ||
-                   state == kDeviceStateAudioTesting) {
-            target_r_ = 190; target_g_ = 115; target_b_ = 255;      // setup
+            target_r_ = 255; target_g_ = 165; target_b_ = 35;
+        } else if (state == kDeviceStateWifiConfiguring || state == kDeviceStateAudioTesting) {
+            target_r_ = 75; target_g_ = 175; target_b_ = 190;
         } else {
-            target_r_ = 20; target_g_ = 210; target_b_ = 175;        // cyan idle
+            // Idle and the post-listening processing interval use the same emerald palette.
+            target_r_ = 20; target_g_ = 225; target_b_ = 105;
         }
     }
 
@@ -75,84 +72,83 @@ private:
     void RenderAura() {
         SetTargetColor();
 
-        // Smooth exponential easing keeps transitions continuous without blocking
-        // the audio or application tasks. At 30 FPS this is roughly a 1.1 s fade.
-        constexpr float blend = 0.030f;
+        const float t = static_cast<float>(esp_timer_get_time()) / 1000000.0f;
+        const float dt = last_tick_seconds_ > 0.0f ? std::clamp(t - last_tick_seconds_, 0.0f, 0.1f) : 0.02f;
+        last_tick_seconds_ = t;
+
+        // Time-based exponential easing: transitions are independent of timer jitter.
+        constexpr float transition_seconds = 0.72f;
+        const float blend = 1.0f - std::exp(-dt / transition_seconds);
         color_r_ += (target_r_ - color_r_) * blend;
         color_g_ += (target_g_ - color_g_) * blend;
         color_b_ += (target_b_ - color_b_) * blend;
 
         const auto state = Application::GetInstance().GetDeviceState();
         const bool listening = state == kDeviceStateListening;
+        const bool speaking = state == kDeviceStateSpeaking || state == kDeviceStateNotifying;
         const bool voice = listening && Application::GetInstance().IsVoiceDetected();
-        // This firmware has no separate "thinking" state. Connecting is the
-        // explicit wait while the audio channel is being opened, so the central
-        // waveform is shown only for that real, observable state.
-        if (state == kDeviceStateIdle || state == kDeviceStateFatalError || state == kDeviceStateSpeaking) {
+        const bool processing = waiting_for_reply_.load() && !listening && !speaking;
+
+        if (speaking || state == kDeviceStateFatalError) {
             waiting_for_reply_.store(false);
         }
-        const bool connecting = state == kDeviceStateConnecting;
-        const bool thinking = waiting_for_reply_.load() && state == kDeviceStateListening;
-        const float t = static_cast<float>(esp_timer_get_time()) / 1000000.0f;
-        const float speed = voice ? 2.35f : 0.72f;
-        const float amplitude = voice ? 1.0f : 0.48f;
+
         const lv_color_t ring_color = lv_color_make(
             static_cast<uint8_t>(color_r_),
             static_cast<uint8_t>(color_g_),
             static_cast<uint8_t>(color_b_));
 
-        if (clock_label_ != nullptr) {
-            if (connecting) lv_obj_add_flag(clock_label_, LV_OBJ_FLAG_HIDDEN);
-            else lv_obj_clear_flag(clock_label_, LV_OBJ_FLAG_HIDDEN);
-        }
-        for (int i = 0; i < 13; ++i) {
-            if (processing_wave_[i] == nullptr || processing_glow_[i] == nullptr) continue;
-            if (!thinking && !connecting) {
-                lv_obj_add_flag(processing_wave_[i], LV_OBJ_FLAG_HIDDEN);
-                lv_obj_add_flag(processing_glow_[i], LV_OBJ_FLAG_HIDDEN);
-                continue;
-            }
-            lv_obj_clear_flag(processing_glow_[i], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_clear_flag(processing_wave_[i], LV_OBJ_FLAG_HIDDEN);
-            const float position = static_cast<float>(i) - 6.0f;
-            const float envelope = 0.35f + 0.65f *
-                (1.0f - std::fabs(position) / 5.0f);
-            const float wave = 0.5f + 0.5f *
-                std::sin(t * (thinking ? 4.1f : 5.0f) - position * 0.62f);
-            const float shimmer = 0.5f + 0.5f * std::sin(t * 2.2f + position * 0.9f);
-            const int height = 5 + static_cast<int>(wave * (thinking ? 29.0f : 23.0f) * envelope);
-            const int x = (DISPLAY_WIDTH - 13 * 8) / 2 + i * 8;
-            const lv_color_t wave_color = thinking ? lv_color_make(75, 165, 255) : ring_color;
-            lv_obj_set_size(processing_glow_[i], 12, height + 8);
-            lv_obj_set_pos(processing_glow_[i], x - 4, (DISPLAY_HEIGHT - height) / 2 - 14);
-            lv_obj_set_style_bg_color(processing_glow_[i], wave_color, 0);
-            lv_obj_set_style_bg_opa(processing_glow_[i], static_cast<lv_opa_t>((thinking ? 42.0f : 28.0f) + shimmer * 18.0f), 0);
-            lv_obj_set_size(processing_wave_[i], 3, height);
-            lv_obj_set_pos(processing_wave_[i], x + 1, (DISPLAY_HEIGHT - height) / 2 - 10);
-            lv_obj_set_style_bg_color(processing_wave_[i], lv_color_make(190, 225, 255), 0);
-            lv_obj_set_style_bg_opa(processing_wave_[i], LV_OPA_COVER, 0);
-        }
-
-        // Keep ring geometry fixed: changing object positions/sizes in whole pixels
-        // caused visible stepping. Animate only LVGL zoom and opacity instead.
+        // Calm, continuous motion: a slow orbiting shimmer, not a fast pulse.
+        const float ring_phase = t * 0.34f;
+        const int base_opacity[7] = {92, 72, 54, 40, 30, 22, 15};
         for (int i = 0; i < 7; ++i) {
             if (aura_[i] == nullptr) continue;
-
-            const float phase = t * speed - static_cast<float>(i) * 0.62f;
-            const float wave = 0.5f + 0.5f * std::sin(phase);
-            const float slow_wave = 0.5f + 0.5f * std::sin(phase * 0.53f + 0.8f);
-
-            const int base_opacity[7] = {92, 76, 60, 46, 34, 24, 16};
-            const float opacity_wave = (voice ? 64.0f : 30.0f) * amplitude;
-            const int opacity = static_cast<int>(
-                base_opacity[i] + wave * opacity_wave + slow_wave * 9.0f);
-            const int zoom = 256 + static_cast<int>(
-                (wave - 0.5f) * (voice ? 10.0f : 5.0f));
-
-            lv_obj_set_style_transform_zoom(aura_[i], zoom, 0);
+            const float phase = ring_phase - static_cast<float>(i) * 0.72f;
+            const float shimmer = 0.5f + 0.5f * std::sin(phase);
+            const float breathing = 0.5f + 0.5f * std::sin(t * 0.72f + i * 0.41f);
+            const int opacity = base_opacity[i] + static_cast<int>(shimmer * 17.0f + breathing * 5.0f);
             lv_obj_set_style_border_color(aura_[i], ring_color, 0);
-            lv_obj_set_style_border_opa(
-                aura_[i], static_cast<lv_opa_t>(std::clamp(opacity, 0, 190)), 0);
+            lv_obj_set_style_border_opa(aura_[i], static_cast<lv_opa_t>(std::clamp(opacity, 0, 150)), 0);
+        }
+
+        // One continuous waveform in every mode. Its amplitude changes gently
+        // with the state; the curve itself is redrawn at a steady 50 Hz cadence.
+        float amplitude = 3.8f;
+        float frequency = 0.095f;
+        float phase_speed = 1.35f;
+        if (listening) {
+            amplitude = voice ? 13.0f : 7.0f;
+            phase_speed = voice ? 2.15f : 1.45f;
+        } else if (processing) {
+            amplitude = 9.0f;
+            phase_speed = 1.05f;
+        } else if (speaking) {
+            amplitude = 14.0f;
+            phase_speed = 2.0f;
+        }
+
+        for (uint32_t i = 0; i < WAVE_POINT_COUNT; ++i) {
+            const float x = 43.0f + static_cast<float>(i) * 4.25f;
+            const float normalized = (static_cast<float>(i) - (WAVE_POINT_COUNT - 1) * 0.5f) /
+                                     ((WAVE_POINT_COUNT - 1) * 0.5f);
+            const float envelope = 0.16f + 0.84f * std::exp(-normalized * normalized * 3.0f);
+            const float carrier = std::sin((x - 43.0f) * frequency - t * phase_speed);
+            const float fine = 0.22f * std::sin((x - 43.0f) * 0.22f - t * phase_speed * 1.7f);
+            const float y = 174.0f + (carrier + fine) * amplitude * envelope;
+            wave_points_[0][i].x = static_cast<int32_t>(x);
+            wave_points_[0][i].y = static_cast<int32_t>(y);
+            wave_points_[1][i].x = static_cast<int32_t>(x);
+            wave_points_[1][i].y = static_cast<int32_t>(y + 1.0f);
+            wave_points_[2][i].x = static_cast<int32_t>(x);
+            wave_points_[2][i].y = static_cast<int32_t>(y - 1.0f);
+        }
+
+        const lv_color_t glow_color = ring_color;
+        for (int i = 0; i < 3; ++i) {
+            if (wave_lines_[i] == nullptr) continue;
+            lv_line_set_points(wave_lines_[i], wave_points_[i], WAVE_POINT_COUNT);
+            lv_obj_set_style_line_color(wave_lines_[i], i == 1 ? lv_color_white() : glow_color, 0);
+            lv_obj_set_style_line_opa(wave_lines_[i], i == 1 ? 185 : (i == 0 ? 105 : 55), 0);
         }
     }
 
@@ -254,45 +250,34 @@ public:
             lv_obj_clear_flag(aura_[i], LV_OBJ_FLAG_SCROLLABLE);
         }
 
-        // Nine slim bars form a broken, breathing waveform while the
-        // audio channel is connecting. They are hidden in every other state.
-        for (int i = 0; i < 13; ++i) {
-            processing_glow_[i] = lv_obj_create(screen);
-            lv_obj_set_size(processing_glow_[i], 12, 16);
-            lv_obj_set_style_radius(processing_glow_[i], LV_RADIUS_CIRCLE, 0);
-            lv_obj_set_style_bg_color(processing_glow_[i], lv_color_make(65, 145, 255), 0);
-            lv_obj_set_style_bg_opa(processing_glow_[i], 34, 0);
-            lv_obj_set_style_border_width(processing_glow_[i], 0, 0);
-            lv_obj_clear_flag(processing_glow_[i], LV_OBJ_FLAG_SCROLLABLE);
-            lv_obj_add_flag(processing_glow_[i], LV_OBJ_FLAG_HIDDEN);
-
-            processing_wave_[i] = lv_obj_create(screen);
-            lv_obj_set_size(processing_wave_[i], 4, 8);
-            lv_obj_set_style_radius(processing_wave_[i], LV_RADIUS_CIRCLE, 0);
-            lv_obj_set_style_bg_color(processing_wave_[i], lv_color_make(245, 55, 45), 0);
-            lv_obj_set_style_bg_opa(processing_wave_[i], LV_OPA_COVER, 0);
-            lv_obj_set_style_border_width(processing_wave_[i], 0, 0);
-            lv_obj_clear_flag(processing_wave_[i], LV_OBJ_FLAG_SCROLLABLE);
-            lv_obj_add_flag(processing_wave_[i], LV_OBJ_FLAG_HIDDEN);
+        // Three overlaid LVGL lines create a continuous luminous waveform.
+        // Points are updated in place; no per-frame object allocation occurs.
+        for (int i = 0; i < 3; ++i) {
+            wave_lines_[i] = lv_line_create(screen);
+            lv_obj_set_style_line_width(wave_lines_[i], i == 1 ? 2 : 3, 0);
+            lv_obj_set_style_line_rounded(wave_lines_[i], true, 0);
+            lv_obj_set_style_line_color(wave_lines_[i], lv_color_make(20, 225, 105), 0);
+            lv_obj_set_style_line_opa(wave_lines_[i], i == 1 ? 185 : (i == 0 ? 105 : 55), 0);
+            lv_obj_clear_flag(wave_lines_[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
         }
 
         clock_label_ = lv_label_create(screen);
         lv_obj_set_style_text_color(clock_label_, lv_color_white(), 0);
         lv_obj_set_style_text_font(clock_label_, LV_FONT_DEFAULT, 0);
-        lv_obj_set_style_transform_zoom(clock_label_, 512, 0);
-        lv_obj_align(clock_label_, LV_ALIGN_CENTER, 0, -10);
+        lv_obj_set_style_transform_zoom(clock_label_, 560, 0);
+        lv_obj_align(clock_label_, LV_ALIGN_CENTER, 0, -4);
         lv_label_set_text(clock_label_, "--:--");
 
         date_label_ = lv_label_create(screen);
-        lv_obj_set_style_text_color(date_label_, lv_color_make(115, 145, 135), 0);
+        lv_obj_set_style_text_color(date_label_, lv_color_make(125, 155, 145), 0);
         lv_obj_set_style_text_font(date_label_, LV_FONT_DEFAULT, 0);
-        lv_obj_set_style_transform_zoom(date_label_, 384, 0);
-        lv_obj_align(date_label_, LV_ALIGN_CENTER, 0, 30);
+        lv_obj_set_style_transform_zoom(date_label_, 350, 0);
+        lv_obj_align(date_label_, LV_ALIGN_CENTER, 0, -52);
         lv_label_set_text(date_label_, "");
 
         UpdateClock();
         RenderAura();
-        animation_timer_ = lv_timer_create(AnimationTick, 33, this);
+        animation_timer_ = lv_timer_create(AnimationTick, 20, this);
         clock_timer_ = lv_timer_create(ClockTick, 1000, this);
         ESP_LOGI(TAG, "Liquid Aura UI initialized");
     }
