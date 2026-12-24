@@ -15,6 +15,7 @@
 #include <lvgl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <ctime>
 #include <cstdio>
@@ -25,10 +26,10 @@
 // SpiLcdDisplay/LVGL port and only reads the application state.
 class NostromoAuraDisplay : public SpiLcdDisplay {
 private:
-    lv_obj_t* aura_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    lv_obj_t* aura_[7] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_obj_t* clock_label_ = nullptr;
     lv_obj_t* date_label_ = nullptr;
-    lv_obj_t* processing_wave_[9] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    lv_obj_t* processing_wave_[13] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_timer_t* animation_timer_ = nullptr;
     lv_timer_t* clock_timer_ = nullptr;
 
@@ -39,6 +40,7 @@ private:
     float target_g_ = 210.0f;
     float target_b_ = 175.0f;
     uint32_t clock_minute_ = UINT32_MAX;
+    std::atomic<bool> waiting_for_reply_{false};
 
     void SetTargetColor() {
         const auto state = Application::GetInstance().GetDeviceState();
@@ -46,6 +48,8 @@ private:
         // Listening is intentionally the highest-priority visual state.
         if (state == kDeviceStateListening) {
             target_r_ = 245; target_g_ = 45; target_b_ = 65;        // red listening
+        } else if (waiting_for_reply_.load() && state == kDeviceStateListening) {
+            target_r_ = 65; target_g_ = 125; target_b_ = 255;       // electric blue: waiting for reply
         } else if (state == kDeviceStateSpeaking || state == kDeviceStateNotifying) {
             target_r_ = 45; target_g_ = 165; target_b_ = 255;       // blue
         } else if (state == kDeviceStateConnecting ||
@@ -83,7 +87,11 @@ private:
         // This firmware has no separate "thinking" state. Connecting is the
         // explicit wait while the audio channel is being opened, so the central
         // waveform is shown only for that real, observable state.
+        if (state == kDeviceStateIdle || state == kDeviceStateFatalError || state == kDeviceStateSpeaking) {
+            waiting_for_reply_.store(false);
+        }
         const bool connecting = state == kDeviceStateConnecting;
+        const bool thinking = waiting_for_reply_.load() && state == kDeviceStateListening;
         const float t = static_cast<float>(esp_timer_get_time()) / 1000000.0f;
         const float speed = voice ? 2.35f : 0.72f;
         const float amplitude = voice ? 1.0f : 0.48f;
@@ -96,37 +104,37 @@ private:
             if (connecting) lv_obj_add_flag(clock_label_, LV_OBJ_FLAG_HIDDEN);
             else lv_obj_clear_flag(clock_label_, LV_OBJ_FLAG_HIDDEN);
         }
-        for (int i = 0; i < 9; ++i) {
+        for (int i = 0; i < 13; ++i) {
             if (processing_wave_[i] == nullptr) continue;
-            if (!connecting) {
+            if (!thinking && !connecting) {
                 lv_obj_add_flag(processing_wave_[i], LV_OBJ_FLAG_HIDDEN);
                 continue;
             }
             lv_obj_clear_flag(processing_wave_[i], LV_OBJ_FLAG_HIDDEN);
-            const float position = static_cast<float>(i) - 4.0f;
+            const float position = static_cast<float>(i) - 6.0f;
             const float envelope = 0.35f + 0.65f *
                 (1.0f - std::fabs(position) / 5.0f);
             const float wave = 0.5f + 0.5f *
-                std::sin(t * 5.0f - position * 0.82f);
-            const int height = 5 + static_cast<int>(wave * 23.0f * envelope);
-            const int x = (DISPLAY_WIDTH - 9 * 9) / 2 + i * 9;
-            lv_obj_set_size(processing_wave_[i], 3, height);
+                std::sin(t * (thinking ? 4.1f : 5.0f) - position * 0.62f);
+            const int height = 5 + static_cast<int>(wave * (thinking ? 29.0f : 23.0f) * envelope);
+            const int x = (DISPLAY_WIDTH - 13 * 8) / 2 + i * 8;
+            lv_obj_set_size(processing_wave_[i], 4, height);
             lv_obj_set_pos(processing_wave_[i], x, (DISPLAY_HEIGHT - height) / 2 - 10);
-            lv_obj_set_style_bg_color(processing_wave_[i], ring_color, 0);
+            lv_obj_set_style_bg_color(processing_wave_[i], thinking ? lv_color_make(70, 155, 255) : ring_color, 0);
             lv_obj_set_style_bg_opa(processing_wave_[i], LV_OPA_COVER, 0);
         }
 
         // Keep ring geometry fixed: changing object positions/sizes in whole pixels
         // caused visible stepping. Animate only LVGL zoom and opacity instead.
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 7; ++i) {
             if (aura_[i] == nullptr) continue;
 
             const float phase = t * speed - static_cast<float>(i) * 0.62f;
             const float wave = 0.5f + 0.5f * std::sin(phase);
             const float slow_wave = 0.5f + 0.5f * std::sin(phase * 0.53f + 0.8f);
 
-            const int base_opacity[5] = {78, 62, 46, 32, 20};
-            const float opacity_wave = (voice ? 58.0f : 25.0f) * amplitude;
+            const int base_opacity[7] = {92, 76, 60, 46, 34, 24, 16};
+            const float opacity_wave = (voice ? 64.0f : 30.0f) * amplitude;
             const int opacity = static_cast<int>(
                 base_opacity[i] + wave * opacity_wave + slow_wave * 9.0f);
             const int zoom = 256 + static_cast<int>(
@@ -180,8 +188,10 @@ public:
 
     // Nostromo uses a dedicated clock/ring face; do not render Xiaozhi chat subtitles.
     void SetChatMessage(const char* role, const char* content) override {
-        (void)role;
         (void)content;
+        if (role == nullptr) return;
+        if (std::strcmp(role, "user") == 0) waiting_for_reply_.store(true);
+        else if (std::strcmp(role, "assistant") == 0 || std::strcmp(role, "system") == 0) waiting_for_reply_.store(false);
     }
 
     // The custom Nostromo face has no text UI. Keep status and notification
@@ -221,9 +231,9 @@ public:
         if (emoji_label_) lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
         if (low_battery_popup_) lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
 
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 7; ++i) {
             aura_[i] = lv_obj_create(screen);
-            const int size = 226 - i * 12;
+            const int size = 230 - i * 13;
             lv_obj_set_size(aura_[i], size, size);
             lv_obj_center(aura_[i]);
             lv_obj_set_style_radius(aura_[i], LV_RADIUS_CIRCLE, 0);
@@ -237,9 +247,9 @@ public:
 
         // Nine slim bars form a broken, breathing waveform while the
         // audio channel is connecting. They are hidden in every other state.
-        for (int i = 0; i < 9; ++i) {
+        for (int i = 0; i < 13; ++i) {
             processing_wave_[i] = lv_obj_create(screen);
-            lv_obj_set_size(processing_wave_[i], 3, 8);
+            lv_obj_set_size(processing_wave_[i], 4, 8);
             lv_obj_set_style_radius(processing_wave_[i], LV_RADIUS_CIRCLE, 0);
             lv_obj_set_style_bg_color(processing_wave_[i], lv_color_make(245, 55, 45), 0);
             lv_obj_set_style_bg_opa(processing_wave_[i], LV_OPA_COVER, 0);
