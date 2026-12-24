@@ -150,6 +150,24 @@ public:
         (void)content;
     }
 
+    // The custom Nostromo face has no text UI. Keep status and notification
+    // callbacks from the stock application from drawing over the ring/clock.
+    // This affects display output only; voice, networking and state handling
+    // continue to run normally.
+    void SetStatus(const char* status) override {
+        (void)status;
+    }
+
+    void ShowNotification(const char* notification, int duration_ms = 3000) override {
+        (void)notification;
+        (void)duration_ms;
+    }
+
+    void ShowNotification(const std::string& notification, int duration_ms = 3000) override {
+        (void)notification;
+        (void)duration_ms;
+    }
+
     void SetupUI() override {
         SpiLcdDisplay::SetupUI();
         DisplayLockGuard lock(this);
