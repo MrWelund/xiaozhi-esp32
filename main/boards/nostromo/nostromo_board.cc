@@ -69,8 +69,9 @@ private:
     void RenderAura() {
         SetTargetColor();
 
-        // A one-second eased color transition, without a blocking delay.
-        constexpr float blend = 0.055f;
+        // Smooth exponential easing keeps transitions continuous without blocking
+        // the audio or application tasks. At 30 FPS this is roughly a 1.1 s fade.
+        constexpr float blend = 0.030f;
         color_r_ += (target_r_ - color_r_) * blend;
         color_g_ += (target_g_ - color_g_) * blend;
         color_b_ += (target_b_ - color_b_) * blend;
@@ -79,29 +80,33 @@ private:
         const bool listening = state == kDeviceStateListening;
         const bool voice = listening && Application::GetInstance().IsVoiceDetected();
         const float t = static_cast<float>(esp_timer_get_time()) / 1000000.0f;
-        const float pulse = voice ? 1.0f : 0.0f;
+        const float speed = voice ? 2.35f : 0.72f;
+        const float amplitude = voice ? 1.0f : 0.48f;
+        const lv_color_t ring_color = lv_color_make(
+            static_cast<uint8_t>(color_r_),
+            static_cast<uint8_t>(color_g_),
+            static_cast<uint8_t>(color_b_));
 
+        // Keep ring geometry fixed: changing object positions/sizes in whole pixels
+        // caused visible stepping. Animate only LVGL zoom and opacity instead.
         for (int i = 0; i < 5; ++i) {
             if (aura_[i] == nullptr) continue;
-            const float phase = t * (voice ? 3.8f : 0.72f) + i * 1.17f;
-            const float wave = std::sin(phase);
-            const int base = 226 - i * 12;
-            const int size = base + static_cast<int>(wave * (voice ? 4.0f : 2.0f));
-            const int offset_x = static_cast<int>(std::sin(phase * 0.73f) * (voice ? 3.0f : 1.2f));
-            const int offset_y = static_cast<int>(std::cos(phase * 0.61f) * (voice ? 2.5f : 1.0f));
-            const int opacity = (i == 0 ? 105 : (i == 1 ? 82 : (i == 2 ? 58 : 34))) +
-                                static_cast<int>((wave + 1.0f) * (voice ? 22.0f : 9.0f));
-            lv_obj_set_size(aura_[i], size, size);
-            lv_obj_set_pos(aura_[i], (DISPLAY_WIDTH - size) / 2 + offset_x,
-                           (DISPLAY_HEIGHT - size) / 2 + offset_y);
-            lv_obj_set_style_border_color(
-                aura_[i],
-                lv_color_make(static_cast<uint8_t>(color_r_),
-                              static_cast<uint8_t>(color_g_),
-                              static_cast<uint8_t>(color_b_)), 0);
-            lv_obj_set_style_border_opa(aura_[i],
-                static_cast<lv_opa_t>(std::clamp(opacity + static_cast<int>(pulse * 18.0f),
-                                                 0, 255)), 0);
+
+            const float phase = t * speed - static_cast<float>(i) * 0.62f;
+            const float wave = 0.5f + 0.5f * std::sin(phase);
+            const float slow_wave = 0.5f + 0.5f * std::sin(phase * 0.53f + 0.8f);
+
+            const int base_opacity[5] = {78, 62, 46, 32, 20};
+            const float opacity_wave = (voice ? 58.0f : 25.0f) * amplitude;
+            const int opacity = static_cast<int>(
+                base_opacity[i] + wave * opacity_wave + slow_wave * 9.0f);
+            const int zoom = 256 + static_cast<int>(
+                (wave - 0.5f) * (voice ? 10.0f : 5.0f));
+
+            lv_obj_set_style_transform_zoom(aura_[i], zoom, 0);
+            lv_obj_set_style_border_color(aura_[i], ring_color, 0);
+            lv_obj_set_style_border_opa(
+                aura_[i], static_cast<lv_opa_t>(std::clamp(opacity, 0, 190)), 0);
         }
     }
 
