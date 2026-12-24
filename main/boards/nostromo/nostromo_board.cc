@@ -222,7 +222,7 @@ public:
 
         UpdateClock();
         RenderAura();
-        animation_timer_ = lv_timer_create(AnimationTick, 50, this);
+        animation_timer_ = lv_timer_create(AnimationTick, 33, this);
         clock_timer_ = lv_timer_create(ClockTick, 1000, this);
         ESP_LOGI(TAG, "Liquid Aura UI initialized");
     }
