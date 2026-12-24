@@ -28,6 +28,7 @@ private:
     lv_obj_t* aura_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_obj_t* clock_label_ = nullptr;
     lv_obj_t* date_label_ = nullptr;
+    lv_obj_t* processing_wave_[9] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_timer_t* animation_timer_ = nullptr;
     lv_timer_t* clock_timer_ = nullptr;
 
@@ -79,6 +80,10 @@ private:
         const auto state = Application::GetInstance().GetDeviceState();
         const bool listening = state == kDeviceStateListening;
         const bool voice = listening && Application::GetInstance().IsVoiceDetected();
+        // This firmware has no separate "thinking" state. Connecting is the
+        // explicit wait while the audio channel is being opened, so the central
+        // waveform is shown only for that real, observable state.
+        const bool connecting = state == kDeviceStateConnecting;
         const float t = static_cast<float>(esp_timer_get_time()) / 1000000.0f;
         const float speed = voice ? 2.35f : 0.72f;
         const float amplitude = voice ? 1.0f : 0.48f;
@@ -86,6 +91,30 @@ private:
             static_cast<uint8_t>(color_r_),
             static_cast<uint8_t>(color_g_),
             static_cast<uint8_t>(color_b_));
+
+        if (clock_label_ != nullptr) {
+            if (connecting) lv_obj_add_flag(clock_label_, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_clear_flag(clock_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+        for (int i = 0; i < 9; ++i) {
+            if (processing_wave_[i] == nullptr) continue;
+            if (!connecting) {
+                lv_obj_add_flag(processing_wave_[i], LV_OBJ_FLAG_HIDDEN);
+                continue;
+            }
+            lv_obj_clear_flag(processing_wave_[i], LV_OBJ_FLAG_HIDDEN);
+            const float position = static_cast<float>(i) - 4.0f;
+            const float envelope = 0.35f + 0.65f *
+                (1.0f - std::fabs(position) / 5.0f);
+            const float wave = 0.5f + 0.5f *
+                std::sin(t * 5.0f - position * 0.82f);
+            const int height = 5 + static_cast<int>(wave * 23.0f * envelope);
+            const int x = (DISPLAY_WIDTH - 9 * 9) / 2 + i * 9;
+            lv_obj_set_size(processing_wave_[i], 3, height);
+            lv_obj_set_pos(processing_wave_[i], x, (DISPLAY_HEIGHT - height) / 2 - 10);
+            lv_obj_set_style_bg_color(processing_wave_[i], ring_color, 0);
+            lv_obj_set_style_bg_opa(processing_wave_[i], LV_OPA_COVER, 0);
+        }
 
         // Keep ring geometry fixed: changing object positions/sizes in whole pixels
         // caused visible stepping. Animate only LVGL zoom and opacity instead.
@@ -204,6 +233,19 @@ public:
             lv_obj_set_style_border_opa(aura_[i], i == 0 ? 105 : (i == 1 ? 82 : 50), 0);
             lv_obj_set_style_pad_all(aura_[i], 0, 0);
             lv_obj_clear_flag(aura_[i], LV_OBJ_FLAG_SCROLLABLE);
+        }
+
+        // Nine slim bars form a broken, breathing waveform while the
+        // audio channel is connecting. They are hidden in every other state.
+        for (int i = 0; i < 9; ++i) {
+            processing_wave_[i] = lv_obj_create(screen);
+            lv_obj_set_size(processing_wave_[i], 3, 8);
+            lv_obj_set_style_radius(processing_wave_[i], LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(processing_wave_[i], lv_color_make(245, 55, 45), 0);
+            lv_obj_set_style_bg_opa(processing_wave_[i], LV_OPA_COVER, 0);
+            lv_obj_set_style_border_width(processing_wave_[i], 0, 0);
+            lv_obj_clear_flag(processing_wave_[i], LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_add_flag(processing_wave_[i], LV_OBJ_FLAG_HIDDEN);
         }
 
         clock_label_ = lv_label_create(screen);
