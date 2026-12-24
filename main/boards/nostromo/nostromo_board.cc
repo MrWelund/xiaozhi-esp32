@@ -258,7 +258,8 @@ public:
             lv_obj_set_style_line_rounded(wave_lines_[i], true, 0);
             lv_obj_set_style_line_color(wave_lines_[i], lv_color_make(20, 225, 105), 0);
             lv_obj_set_style_line_opa(wave_lines_[i], i == 1 ? 185 : (i == 0 ? 105 : 55), 0);
-            lv_obj_clear_flag(wave_lines_[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_clear_flag(wave_lines_[i], LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_clear_flag(wave_lines_[i], LV_OBJ_FLAG_SCROLLABLE);
         }
 
         clock_label_ = lv_label_create(screen);
