@@ -29,19 +29,19 @@ private:
     lv_obj_t* aura_[7] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_obj_t* clock_label_ = nullptr;
     lv_obj_t* date_label_ = nullptr;
-    static constexpr uint32_t WAVE_POINT_COUNT = 37;
-    lv_obj_t* wave_lines_[3] = {nullptr, nullptr, nullptr};
-    lv_point_precise_t wave_points_[3][WAVE_POINT_COUNT] = {};
+    static constexpr uint32_t WAVE_POINT_COUNT = 25;
+    lv_obj_t* wave_lines_[1] = {nullptr};
+    lv_point_precise_t wave_points_[1][WAVE_POINT_COUNT] = {};
     float last_tick_seconds_ = 0.0f;
     lv_timer_t* animation_timer_ = nullptr;
     lv_timer_t* clock_timer_ = nullptr;
 
     float color_r_ = 20.0f;
-    float color_g_ = 210.0f;
-    float color_b_ = 175.0f;
+    float color_g_ = 145.0f;
+    float color_b_ = 255.0f;
     float target_r_ = 20.0f;
-    float target_g_ = 210.0f;
-    float target_b_ = 175.0f;
+    float target_g_ = 145.0f;
+    float target_b_ = 255.0f;
     uint32_t clock_minute_ = UINT32_MAX;
     std::atomic<bool> waiting_for_reply_{false};
 
@@ -60,7 +60,7 @@ private:
             target_r_ = 75; target_g_ = 175; target_b_ = 190;
         } else {
             // Idle and the post-listening processing interval use the same emerald palette.
-            target_r_ = 20; target_g_ = 225; target_b_ = 105;
+            target_r_ = 18; target_g_ = 145; target_b_ = 255;
         }
     }
 
@@ -73,11 +73,11 @@ private:
         SetTargetColor();
 
         const float t = static_cast<float>(esp_timer_get_time()) / 1000000.0f;
-        const float dt = last_tick_seconds_ > 0.0f ? std::clamp(t - last_tick_seconds_, 0.0f, 0.1f) : 0.02f;
+        const float dt = last_tick_seconds_ > 0.0f ? std::clamp(t - last_tick_seconds_, 0.0f, 0.25f) : 0.1f;
         last_tick_seconds_ = t;
 
         // Time-based exponential easing: transitions are independent of timer jitter.
-        constexpr float transition_seconds = 0.72f;
+        constexpr float transition_seconds = 0.45f;
         const float blend = 1.0f - std::exp(-dt / transition_seconds);
         color_r_ += (target_r_ - color_r_) * blend;
         color_g_ += (target_g_ - color_g_) * blend;
@@ -99,56 +99,53 @@ private:
             static_cast<uint8_t>(color_b_));
 
         // Calm, continuous motion: a slow orbiting shimmer, not a fast pulse.
-        const float ring_phase = t * 0.34f;
-        const int base_opacity[7] = {92, 72, 54, 40, 30, 22, 15};
+        const float ring_phase = t * 0.18f;
+        const int base_opacity[7] = {205, 145, 95, 62, 38, 22, 12};
         for (int i = 0; i < 7; ++i) {
             if (aura_[i] == nullptr) continue;
             const float phase = ring_phase - static_cast<float>(i) * 0.72f;
             const float shimmer = 0.5f + 0.5f * std::sin(phase);
             const float breathing = 0.5f + 0.5f * std::sin(t * 0.72f + i * 0.41f);
-            const int opacity = base_opacity[i] + static_cast<int>(shimmer * 17.0f + breathing * 5.0f);
+            const int opacity = base_opacity[i] + static_cast<int>(shimmer * 8.0f);
             lv_obj_set_style_border_color(aura_[i], ring_color, 0);
             lv_obj_set_style_border_opa(aura_[i], static_cast<lv_opa_t>(std::clamp(opacity, 0, 150)), 0);
         }
 
         // One continuous waveform in every mode. Its amplitude changes gently
         // with the state; the curve itself is redrawn at a steady 50 Hz cadence.
-        float amplitude = 3.8f;
+        float amplitude = 5.0f;
         float frequency = 0.095f;
         float phase_speed = 1.35f;
         if (listening) {
-            amplitude = voice ? 13.0f : 7.0f;
+            amplitude = voice ? 17.0f : 9.0f;
             phase_speed = voice ? 2.15f : 1.45f;
         } else if (processing) {
-            amplitude = 9.0f;
+            amplitude = 12.0f;
             phase_speed = 1.05f;
         } else if (speaking) {
-            amplitude = 14.0f;
+            amplitude = 18.0f;
             phase_speed = 2.0f;
         }
 
         for (uint32_t i = 0; i < WAVE_POINT_COUNT; ++i) {
-            const float x = 43.0f + static_cast<float>(i) * 4.25f;
+            const float x = 18.0f + static_cast<float>(i) * 8.5f;
             const float normalized = (static_cast<float>(i) - (WAVE_POINT_COUNT - 1) * 0.5f) /
                                      ((WAVE_POINT_COUNT - 1) * 0.5f);
             const float envelope = 0.16f + 0.84f * std::exp(-normalized * normalized * 3.0f);
-            const float carrier = std::sin((x - 43.0f) * frequency - t * phase_speed);
+            const float carrier = std::sin((x - 18.0f) * frequency - t * phase_speed);
             const float fine = 0.22f * std::sin((x - 43.0f) * 0.22f - t * phase_speed * 1.7f);
-            const float y = 174.0f + (carrier + fine) * amplitude * envelope;
+            const float center_impulse = 1.0f + 0.65f * std::exp(-normalized * normalized * 28.0f);
+            const float y = 177.0f + (carrier + fine) * amplitude * envelope * center_impulse;
             wave_points_[0][i].x = static_cast<int32_t>(x);
             wave_points_[0][i].y = static_cast<int32_t>(y);
-            wave_points_[1][i].x = static_cast<int32_t>(x);
-            wave_points_[1][i].y = static_cast<int32_t>(y + 1.0f);
-            wave_points_[2][i].x = static_cast<int32_t>(x);
-            wave_points_[2][i].y = static_cast<int32_t>(y - 1.0f);
+            
         }
 
         const lv_color_t glow_color = ring_color;
-        for (int i = 0; i < 3; ++i) {
-            if (wave_lines_[i] == nullptr) continue;
-            lv_line_set_points(wave_lines_[i], wave_points_[i], WAVE_POINT_COUNT);
-            lv_obj_set_style_line_color(wave_lines_[i], i == 1 ? lv_color_white() : glow_color, 0);
-            lv_obj_set_style_line_opa(wave_lines_[i], i == 1 ? 185 : (i == 0 ? 105 : 55), 0);
+        if (wave_lines_[0] != nullptr) {
+            lv_line_set_points(wave_lines_[0], wave_points_[0], WAVE_POINT_COUNT);
+            lv_obj_set_style_line_color(wave_lines_[0], lv_color_make(80, 225, 255), 0);
+            lv_obj_set_style_line_opa(wave_lines_[0], 235, 0);
         }
     }
 
@@ -238,47 +235,45 @@ public:
 
         for (int i = 0; i < 7; ++i) {
             aura_[i] = lv_obj_create(screen);
-            const int size = 230 - i * 13;
+            const int size = 232 - i * 8;
             lv_obj_set_size(aura_[i], size, size);
             lv_obj_center(aura_[i]);
             lv_obj_set_style_radius(aura_[i], LV_RADIUS_CIRCLE, 0);
             lv_obj_set_style_bg_opa(aura_[i], LV_OPA_TRANSP, 0);
-            lv_obj_set_style_border_width(aura_[i], i == 0 ? 3 : (i == 1 ? 2 : 1), 0);
-            lv_obj_set_style_border_color(aura_[i], lv_color_make(20, 210, 175), 0);
-            lv_obj_set_style_border_opa(aura_[i], i == 0 ? 105 : (i == 1 ? 82 : 50), 0);
+            lv_obj_set_style_border_width(aura_[i], i == 0 ? 4 : (i == 1 ? 3 : 2), 0);
+            lv_obj_set_style_border_color(aura_[i], lv_color_make(20, 145, 255), 0);
+            lv_obj_set_style_border_opa(aura_[i], i == 0 ? 205 : (i == 1 ? 145 : 80), 0);
             lv_obj_set_style_pad_all(aura_[i], 0, 0);
             lv_obj_clear_flag(aura_[i], LV_OBJ_FLAG_SCROLLABLE);
         }
 
         // Three overlaid LVGL lines create a continuous luminous waveform.
         // Points are updated in place; no per-frame object allocation occurs.
-        for (int i = 0; i < 3; ++i) {
-            wave_lines_[i] = lv_line_create(screen);
-            lv_obj_set_style_line_width(wave_lines_[i], i == 1 ? 2 : 3, 0);
-            lv_obj_set_style_line_rounded(wave_lines_[i], true, 0);
-            lv_obj_set_style_line_color(wave_lines_[i], lv_color_make(20, 225, 105), 0);
-            lv_obj_set_style_line_opa(wave_lines_[i], i == 1 ? 185 : (i == 0 ? 105 : 55), 0);
-            lv_obj_clear_flag(wave_lines_[i], LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_clear_flag(wave_lines_[i], LV_OBJ_FLAG_SCROLLABLE);
-        }
+        wave_lines_[0] = lv_line_create(screen);
+        lv_obj_set_style_line_width(wave_lines_[0], 3, 0);
+        lv_obj_set_style_line_rounded(wave_lines_[0], true, 0);
+        lv_obj_set_style_line_color(wave_lines_[0], lv_color_make(80, 225, 255), 0);
+        lv_obj_set_style_line_opa(wave_lines_[0], 235, 0);
+        lv_obj_clear_flag(wave_lines_[0], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(wave_lines_[0], LV_OBJ_FLAG_SCROLLABLE);
 
         clock_label_ = lv_label_create(screen);
         lv_obj_set_style_text_color(clock_label_, lv_color_white(), 0);
         lv_obj_set_style_text_font(clock_label_, LV_FONT_DEFAULT, 0);
-        lv_obj_set_style_transform_zoom(clock_label_, 560, 0);
+        lv_obj_set_style_transform_zoom(clock_label_, 320, 0);
         lv_obj_align(clock_label_, LV_ALIGN_CENTER, 0, -4);
         lv_label_set_text(clock_label_, "--:--");
 
         date_label_ = lv_label_create(screen);
-        lv_obj_set_style_text_color(date_label_, lv_color_make(125, 155, 145), 0);
+        lv_obj_set_style_text_color(date_label_, lv_color_make(165, 205, 235), 0);
         lv_obj_set_style_text_font(date_label_, LV_FONT_DEFAULT, 0);
-        lv_obj_set_style_transform_zoom(date_label_, 350, 0);
+        lv_obj_set_style_transform_zoom(date_label_, 210, 0);
         lv_obj_align(date_label_, LV_ALIGN_CENTER, 0, -52);
         lv_label_set_text(date_label_, "");
 
         UpdateClock();
         RenderAura();
-        animation_timer_ = lv_timer_create(AnimationTick, 20, this);
+        animation_timer_ = lv_timer_create(AnimationTick, 100, this);
         clock_timer_ = lv_timer_create(ClockTick, 1000, this);
         ESP_LOGI(TAG, "Liquid Aura UI initialized");
     }
