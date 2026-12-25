@@ -48,11 +48,14 @@ SpiDisplay::SpiDisplay(esp_lcd_panel_io_handle_t io, esp_lcd_panel_handle_t pane
     height_ = height;
     framebuffer_ = static_cast<uint16_t*>(heap_caps_malloc(
         static_cast<size_t>(width) * height * sizeof(uint16_t),
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    dma_strip_ = static_cast<uint16_t*>(heap_caps_malloc(
+        static_cast<size_t>(width) * DMA_STRIP_ROWS * sizeof(uint16_t),
         MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT));
     frame_done_ = xSemaphoreCreateBinary();
     render_mutex_ = xSemaphoreCreateMutex();
 
-    if (framebuffer_ == nullptr || frame_done_ == nullptr || render_mutex_ == nullptr) {
+    if (framebuffer_ == nullptr || dma_strip_ == nullptr || frame_done_ == nullptr || render_mutex_ == nullptr) {
         ESP_LOGE(TAG, "Failed to allocate DMA framebuffer or synchronization objects");
     }
 }
@@ -64,6 +67,7 @@ SpiDisplay::~SpiDisplay() {
         render_task_ = nullptr;
     }
     if (framebuffer_ != nullptr) heap_caps_free(framebuffer_);
+    if (dma_strip_ != nullptr) heap_caps_free(dma_strip_);
     if (frame_done_ != nullptr) vSemaphoreDelete(frame_done_);
     if (render_mutex_ != nullptr) vSemaphoreDelete(render_mutex_);
 }
@@ -88,7 +92,7 @@ void SpiDisplay::Unlock() {
 
 void SpiDisplay::SetupUI() {
     Display::SetupUI();
-    if (framebuffer_ == nullptr || frame_done_ == nullptr || running_) return;
+    if (framebuffer_ == nullptr || dma_strip_ == nullptr || frame_done_ == nullptr || running_) return;
 
     esp_lcd_panel_io_callbacks_t callbacks = {};
     callbacks.on_color_trans_done = OnColorTransferDone;
@@ -212,12 +216,22 @@ void SpiDisplay::DrawFrame(uint32_t frame) {
 
 void SpiDisplay::FlushFrame() {
     if (framebuffer_ == nullptr) return;
-    // The full framebuffer is internal DMA-capable memory and remains valid until
-    // the panel IO completion callback releases the renderer task.
-    while (xSemaphoreTake(frame_done_, 0) == pdTRUE) {}
-    ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel_, 0, 0, width_, height_, framebuffer_));
-    if (xSemaphoreTake(frame_done_, pdMS_TO_TICKS(250)) != pdTRUE) {
-        ESP_LOGW(TAG, "GC9A01 transfer completion timeout");
+    // Keep the large canvas in PSRAM and use a small internal DMA strip.
+    // This leaves internal SRAM available to the audio and networking tasks.
+    for (int y = 0; y < height_; y += DMA_STRIP_ROWS) {
+        const int rows = std::min(DMA_STRIP_ROWS, height_ - y);
+        const size_t count = static_cast<size_t>(width_) * rows;
+        const size_t offset = static_cast<size_t>(y) * width_;
+        for (size_t i = 0; i < count; ++i) {
+            const uint16_t pixel = framebuffer_[offset + i];
+            dma_strip_[i] = static_cast<uint16_t>((pixel << 8) | (pixel >> 8));
+        }
+        while (xSemaphoreTake(frame_done_, 0) == pdTRUE) {}
+        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel_, 0, y, width_, y + rows, dma_strip_));
+        if (xSemaphoreTake(frame_done_, pdMS_TO_TICKS(100)) != pdTRUE) {
+            ESP_LOGW(TAG, "GC9A01 DMA strip timeout at row %d", y);
+            break;
+        }
     }
 }
 
