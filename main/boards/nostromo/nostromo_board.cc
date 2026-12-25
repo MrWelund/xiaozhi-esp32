@@ -48,8 +48,12 @@ private:
     void SetTargetColor() {
         const auto state = Application::GetInstance().GetDeviceState();
 
-        // A user message marks the processing interval. Listening is red,
-        // processing remains emerald, and the assistant response is blue.
+        // The blue HUD is the idle/speaking identity. Listening is red;
+        // the short post-listening processing interval shifts to cyan.
+        const bool processing = waiting_for_reply_.load() &&
+            state != kDeviceStateListening &&
+            state != kDeviceStateSpeaking &&
+            state != kDeviceStateNotifying;
         if (state == kDeviceStateListening) {
             target_r_ = 245; target_g_ = 42; target_b_ = 58;
         } else if (state == kDeviceStateSpeaking || state == kDeviceStateNotifying) {
@@ -58,8 +62,9 @@ private:
             target_r_ = 255; target_g_ = 165; target_b_ = 35;
         } else if (state == kDeviceStateWifiConfiguring || state == kDeviceStateAudioTesting) {
             target_r_ = 75; target_g_ = 175; target_b_ = 190;
+        } else if (processing) {
+            target_r_ = 20; target_g_ = 220; target_b_ = 210;
         } else {
-            // Idle and the post-listening processing interval use the same emerald palette.
             target_r_ = 18; target_g_ = 145; target_b_ = 255;
         }
     }
@@ -105,7 +110,6 @@ private:
             if (aura_[i] == nullptr) continue;
             const float phase = ring_phase - static_cast<float>(i) * 0.72f;
             const float shimmer = 0.5f + 0.5f * std::sin(phase);
-            const float breathing = 0.5f + 0.5f * std::sin(t * 0.72f + i * 0.41f);
             const int opacity = base_opacity[i] + static_cast<int>(shimmer * 8.0f);
             lv_obj_set_style_border_color(aura_[i], ring_color, 0);
             lv_obj_set_style_border_opa(aura_[i], static_cast<lv_opa_t>(std::clamp(opacity, 0, 150)), 0);
@@ -141,7 +145,6 @@ private:
             
         }
 
-        const lv_color_t glow_color = ring_color;
         if (wave_lines_[0] != nullptr) {
             lv_line_set_points(wave_lines_[0], wave_points_[0], WAVE_POINT_COUNT);
             lv_obj_set_style_line_color(wave_lines_[0], lv_color_make(80, 225, 255), 0);
@@ -223,7 +226,7 @@ public:
         lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
-        // Replace the stock chat layout with a dedicated, minimal round-screen face.
+        // Replace the stock chat layout with the dedicated NOSTROMO blue HUD.
         SetHideSubtitle(true);  // Keep Xiaozhi voice/chat text off the custom clock face.
         if (container_) lv_obj_add_flag(container_, LV_OBJ_FLAG_HIDDEN);
         if (top_bar_) lv_obj_add_flag(top_bar_, LV_OBJ_FLAG_HIDDEN);
