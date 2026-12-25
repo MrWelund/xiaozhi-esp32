@@ -27,6 +27,8 @@ private:
     esp_lcd_panel_io_handle_t io_;
     esp_lcd_panel_handle_t panel_;
     uint16_t* framebuffer_ = nullptr;
+    uint16_t* dma_strip_ = nullptr;
+    static constexpr int DMA_STRIP_ROWS = 10;
     SemaphoreHandle_t frame_done_ = nullptr;
     SemaphoreHandle_t render_mutex_ = nullptr;
     TaskHandle_t render_task_ = nullptr;
