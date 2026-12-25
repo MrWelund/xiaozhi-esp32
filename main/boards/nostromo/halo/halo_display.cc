@@ -26,18 +26,54 @@ constexpr uint16_t BLUE = RGB565(25, 115, 255);
 constexpr uint16_t RED = RGB565(255, 45, 65);
 constexpr uint16_t GREEN = RGB565(35, 220, 180);
 
-// Compact 3x5 digits and punctuation. Each row uses the low three bits.
+// Clean 5x7 bitmap type. Rows use the low five bits.
 const uint8_t* Glyph(char c) {
-    static const uint8_t digits[10][5] = {
-        {7,5,5,5,7}, {2,6,2,2,7}, {7,1,7,4,7}, {7,1,7,1,7}, {5,5,7,1,1},
-        {7,4,7,1,7}, {7,4,7,5,7}, {7,1,1,1,1}, {7,5,7,5,7}, {7,5,7,1,7}
+    static const uint8_t digits[10][7] = {
+        {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31},
+        {30,1,1,14,1,1,30}, {2,6,10,18,31,2,2}, {31,16,16,30,1,1,30},
+        {6,8,16,30,17,17,14}, {31,1,2,4,8,8,8}, {14,17,17,14,17,17,14},
+        {14,17,17,15,1,2,12}
     };
-    static const uint8_t dot[5] = {0,0,0,0,2};
-    static const uint8_t colon[5] = {0,2,0,2,0};
+    static const uint8_t letters[26][7] = {
+        {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30}, {14,17,16,16,16,17,14},
+        {30,17,17,17,17,17,30}, {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
+        {14,17,16,23,17,17,15}, {17,17,17,31,17,17,17}, {14,4,4,4,4,4,14},
+        {7,2,2,2,2,18,12}, {17,18,20,24,20,18,17}, {16,16,16,16,16,16,31},
+        {17,27,21,21,17,17,17}, {17,25,21,19,17,17,17}, {14,17,17,17,17,17,14},
+        {30,17,17,30,16,16,16}, {14,17,17,17,21,18,13}, {30,17,17,30,20,18,17},
+        {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4}, {17,17,17,17,17,17,14},
+        {17,17,17,17,17,10,4}, {17,17,17,21,21,21,10}, {17,17,10,4,10,17,17},
+        {17,17,10,4,4,4,4}, {31,1,2,4,8,16,31}
+    };
+    static const uint8_t colon[7] = {0,4,4,0,4,4,0};
+    static const uint8_t dot[7] = {0,0,0,0,0,4,4};
     if (c >= '0' && c <= '9') return digits[c - '0'];
-    if (c == '.') return dot;
+    if (c >= 'A' && c <= 'Z') return letters[c - 'A'];
     if (c == ':') return colon;
+    if (c == '.') return dot;
     return nullptr;
+}
+
+uint16_t Dim(uint16_t color, float amount) {
+    const uint8_t r = static_cast<uint8_t>(((color >> 11) & 31) * 255 / 31 * amount);
+    const uint8_t g = static_cast<uint8_t>(((color >> 5) & 63) * 255 / 63 * amount);
+    const uint8_t b = static_cast<uint8_t>((color & 31) * 255 / 31 * amount);
+    return RGB565(r, g, b);
+}
+
+void DrawArc(Canvas& canvas, int cx, int cy, int radius, float start_deg,
+             float end_deg, uint16_t color, int thickness) {
+    const int steps = std::max(2, static_cast<int>((end_deg - start_deg) * 0.55f));
+    int px = cx + static_cast<int>(std::lround(std::cos(start_deg * 0.0174532925f) * radius));
+    int py = cy + static_cast<int>(std::lround(std::sin(start_deg * 0.0174532925f) * radius));
+    for (int i = 1; i <= steps; ++i) {
+        const float a = (start_deg + (end_deg - start_deg) * i / steps) * 0.0174532925f;
+        const int x = cx + static_cast<int>(std::lround(std::cos(a) * radius));
+        const int y = cy + static_cast<int>(std::lround(std::sin(a) * radius));
+        canvas.DrawLine(px, py, x, y, color);
+        if (thickness > 1) canvas.DrawCircle(x, y, thickness / 2, color, 1);
+        px = x; py = y;
+    }
 }
 }
 
@@ -126,20 +162,18 @@ void SpiDisplay::ShowNotification(const std::string& notification, int duration_
 
 void SpiDisplay::DrawText(const char* text, int x, int y, int scale, uint16_t color) {
     if (text == nullptr || scale < 1) return;
-    for (const char* p = text; *p; ++p, x += 4 * scale) {
+    for (const char* p = text; *p; ++p, x += 6 * scale) {
         const uint8_t* glyph = Glyph(*p);
         if (glyph == nullptr) continue;
-        for (int row = 0; row < 5; ++row) {
-            for (int col = 0; col < 3; ++col) {
-                if ((glyph[row] & (1u << (2 - col))) == 0) continue;
-                for (int sy = 0; sy < scale; ++sy) {
-                    const int py = y + row * scale + sy;
-                    for (int sx = 0; sx < scale; ++sx) {
-                        const int px = x + col * scale + sx;
-                        if (px >= 0 && py >= 0 && px < width_ && py < height_)
-                            framebuffer_[py * width_ + px] = color;
-                    }
-                }
+        for (int row = 0; row < 7; ++row) {
+            for (int col = 0; col < 5; ++col) {
+                if ((glyph[row] & (1u << (4 - col))) == 0) continue;
+                const int px = x + col * scale;
+                const int py = y + row * scale;
+                if (px >= 0 && py >= 0 && px + scale <= width_ && py + scale <= height_)
+                    for (int sy = 0; sy < scale; ++sy)
+                        for (int sx = 0; sx < scale; ++sx)
+                            framebuffer_[(py + sy) * width_ + px + sx] = color;
             }
         }
     }
@@ -151,66 +185,74 @@ void SpiDisplay::DrawFrame(uint32_t frame) {
 
     const auto state = Application::GetInstance().GetDeviceState();
     uint16_t accent = CYAN;
-    if (state == kDeviceStateListening) accent = RED;
-    else if (state == kDeviceStateSpeaking || state == kDeviceStateNotifying) accent = BLUE;
-    else if (processing_) accent = GREEN;
-    else if (state == kDeviceStateFatalError) accent = RGB565(255, 150, 25);
+    const char* mode = "STANDBY";
+    if (state == kDeviceStateListening) { accent = RED; mode = "LISTENING"; }
+    else if (state == kDeviceStateSpeaking || state == kDeviceStateNotifying) { accent = BLUE; mode = "SPEAKING"; }
+    else if (processing_) { accent = GREEN; mode = "THINKING"; }
+    else if (state == kDeviceStateFatalError) { accent = RGB565(255, 150, 25); mode = "FAULT"; }
 
-    // Layered energy halo: restrained, continuous breathing rather than a face/eyes.
     const float t = static_cast<float>(esp_timer_get_time()) / 1000000.0f;
-    const float pulse = 0.5f + 0.5f * std::sin(t * 1.15f);
+    const float breathe = 0.5f + 0.5f * std::sin(t * 0.85f);
+    const float orbit = std::fmod(t * 34.0f, 360.0f);
     const int cx = width_ / 2;
     const int cy = height_ / 2;
-    for (int i = 0; i < 5; ++i) {
-        const int radius = 108 - i * 7;
-        const uint8_t intensity = static_cast<uint8_t>(std::clamp(35.0f + pulse * 55.0f - i * 7.0f, 8.0f, 95.0f));
-        const uint16_t ring = RGB565(
-            static_cast<uint8_t>(((accent >> 11) & 0x1F) * 255 / 31 * intensity / 255),
-            static_cast<uint8_t>(((accent >> 5) & 0x3F) * 255 / 63 * intensity / 255),
-            static_cast<uint8_t>((accent & 0x1F) * 255 / 31 * intensity / 255));
-        canvas.DrawCircle(cx, cy, radius, ring, i == 0 ? 3 : 2);
+
+    // One dominant reactor ring: three interrupted arcs, with a restrained soft halo.
+    DrawArc(canvas, cx, cy, 105, -218.0f, 42.0f, Dim(accent, 0.13f + breathe * 0.08f), 5);
+    DrawArc(canvas, cx, cy, 105, 55.0f, 142.0f, Dim(accent, 0.30f + breathe * 0.12f), 5);
+    DrawArc(canvas, cx, cy, 105, 158.0f, 318.0f, Dim(accent, 0.20f + breathe * 0.10f), 5);
+    DrawArc(canvas, cx, cy, 105, orbit, orbit + 42.0f, accent, 4);
+
+    // Sparse calibration marks, only around the upper and lower shoulders.
+    for (int i = 0; i < 9; ++i) {
+        const float a = (-155.0f + i * 18.0f) * 0.0174532925f;
+        const int x1 = cx + static_cast<int>(std::cos(a) * 113);
+        const int y1 = cy + static_cast<int>(std::sin(a) * 113);
+        const int x2 = cx + static_cast<int>(std::cos(a) * 117);
+        const int y2 = cy + static_cast<int>(std::sin(a) * 117);
+        canvas.DrawLine(x1, y1, x2, y2, Dim(accent, 0.32f));
     }
 
-    // Center clock and date.
+    // Moving energy node on the ring.
+    const float node_a = (orbit - 90.0f) * 0.0174532925f;
+    const int nx = cx + static_cast<int>(std::cos(node_a) * 105);
+    const int ny = cy + static_cast<int>(std::sin(node_a) * 105);
+    canvas.DrawCircle(nx, ny, 5, Dim(accent, 0.24f), 2);
+    canvas.DrawCircle(nx, ny, 2, WHITE, 1);
+
+    // Time and date: clean 5x7 bitmap numerals, with ample negative space.
     std::time_t now = std::time(nullptr);
     std::tm local{};
     localtime_r(&now, &local);
     char clock[6];
-    char date[40];
+    char date[11];
     std::snprintf(clock, sizeof(clock), "%02d:%02d", local.tm_hour, local.tm_min);
     std::snprintf(date, sizeof(date), "%02d.%02d.%04d", local.tm_mday, local.tm_mon + 1, local.tm_year + 1900);
-    DrawText(date, 78, 78, 2, RGB565(145, 190, 220));
-    DrawText(clock, 60, 105, 5, WHITE);
+    DrawText(date, 90, 83, 1, Dim(WHITE, 0.62f));
+    DrawText(clock, 75, 105, 3, WHITE);
+    DrawText(mode, mode[0] == 'L' ? 77 : (mode[0] == 'S' ? 87 : 90), 137, 1, Dim(accent, 0.92f));
 
-    // Minimal top indicators: Wi-Fi arcs, microphone stem, and battery outline.
-    canvas.DrawCircle(31, 19, 7, CYAN, 1);
-    canvas.DrawLine(24, 19, 38, 19, CYAN);
-    canvas.DrawLine(31, 12, 31, 26, CYAN);
-    canvas.DrawLine(110, 12, 110, 23, WHITE);
-    canvas.DrawCircle(110, 12, 4, WHITE, 1);
-    canvas.DrawLine(105, 25, 115, 25, WHITE);
-    canvas.DrawLine(193, 13, 218, 13, WHITE);
-    canvas.DrawLine(193, 25, 218, 25, WHITE);
-    canvas.DrawLine(193, 13, 193, 25, WHITE);
-    canvas.DrawLine(218, 13, 218, 25, WHITE);
-    canvas.FillRect({219, 17, 222, 21}, WHITE);
-    canvas.FillRect({196, 16, 211, 22}, GREEN);
-
-    // Animated waveform near the bottom.
-    int previous_x = 18;
+    // A restrained signal trace, with a slow travelling energy envelope.
+    int previous_x = 38;
     int previous_y = 190;
-    for (int i = 1; i < 49; ++i) {
-        const float normalized = (i - 24.0f) / 24.0f;
-        const float envelope = 0.12f + 0.88f * std::exp(-normalized * normalized * 3.2f);
-        const float carrier = std::sin(i * 0.31f - t * 2.0f);
-        const float detail = 0.25f * std::sin(i * 0.77f + t * 2.8f);
-        const float gain = (state == kDeviceStateListening || state == kDeviceStateSpeaking) ? 18.0f : 10.0f;
-        const int x = 18 + i * 4;
-        const int y = 190 + static_cast<int>((carrier + detail) * gain * envelope);
-        canvas.DrawLine(previous_x, previous_y, x, y, accent);
+    for (int i = 1; i < 42; ++i) {
+        const float u = (i - 21.0f) / 21.0f;
+        const float envelope = 0.10f + 0.90f * std::exp(-u * u * 3.8f);
+        const float carrier = std::sin(i * 0.34f - t * 2.1f);
+        const float harmonic = 0.28f * std::sin(i * 0.83f + t * 1.4f);
+        float gain = 3.5f + breathe * 1.5f;
+        if (state == kDeviceStateListening || state == kDeviceStateSpeaking) gain = 9.0f;
+        else if (processing_) gain = 6.0f;
+        const int x = 38 + i * 4;
+        const int y = 190 + static_cast<int>((carrier + harmonic) * gain * envelope);
+        canvas.DrawLine(previous_x, previous_y, x, y, Dim(accent, 0.72f));
         previous_x = x;
         previous_y = y;
     }
+
+    // Tiny anchor points make the lower signal feel intentional, not like an EQ.
+    canvas.FillRect({35, 189, 39, 191}, Dim(accent, 0.45f));
+    canvas.FillRect({201, 189, 205, 191}, Dim(accent, 0.45f));
     (void)frame;
 }
 
