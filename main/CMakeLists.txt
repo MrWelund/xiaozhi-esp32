@@ -94,7 +94,10 @@ set(EMOTE_RESOLUTION "320_240")
 # Select the board source directory from Kconfig
 # Set default assets if the board uses partition table V2
 if(CONFIG_BOARD_TYPE_NOSTROMO)
-    list(APPEND SOURCES "boards/nostromo/halo/halo_canvas.cc")
+    list(APPEND SOURCES
+        "boards/nostromo/halo/halo_canvas.cc"
+        "boards/nostromo/halo/halo_display.cc"
+    )
     set(BOARD_DIR "nostromo")
     set(BUILTIN_TEXT_FONT font_noto_sans_basic_16_4)
     set(BUILTIN_ICON_FONT font_material_symbols_16_4)
