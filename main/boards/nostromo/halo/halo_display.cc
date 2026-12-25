@@ -225,7 +225,7 @@ void SpiDisplay::DrawFrame(uint32_t frame) {
     std::tm local{};
     localtime_r(&now, &local);
     char clock[6];
-    char date[11];
+    char date[40];
     std::snprintf(clock, sizeof(clock), "%02d:%02d", local.tm_hour, local.tm_min);
     std::snprintf(date, sizeof(date), "%02d.%02d.%04d", local.tm_mday, local.tm_mon + 1, local.tm_year + 1900);
     DrawText(date, 90, 83, 1, Dim(WHITE, 0.62f));
