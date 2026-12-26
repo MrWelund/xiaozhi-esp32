@@ -1,5 +1,7 @@
 #include "wifi_board.h"
 #include "codecs/no_audio_codec.h"
+#include "application.h"
+#include "device_state.h"
 #include "button.h"
 #include "config.h"
 #include "halo/halo_display.h"
