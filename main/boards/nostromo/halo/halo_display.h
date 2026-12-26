@@ -8,6 +8,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <atomic>
 
 namespace nostromo::halo {
 
@@ -36,7 +37,7 @@ private:
     bool mirror_y_;
     bool swap_xy_;
     bool running_ = false;
-    bool processing_ = false;
+    std::atomic<bool> processing_{false};
 
     static bool OnColorTransferDone(esp_lcd_panel_io_handle_t,
                                     esp_lcd_panel_io_event_data_t*, void* user_ctx);
