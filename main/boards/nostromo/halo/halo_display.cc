@@ -94,27 +94,51 @@ SpiDisplay::SpiDisplay(esp_lcd_panel_io_handle_t io, esp_lcd_panel_handle_t pane
         MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT));
     frame_done_ = xSemaphoreCreateBinary();
     render_mutex_ = xSemaphoreCreateMutex();
+    render_stopped_ = xSemaphoreCreateBinary();
 
-    if (framebuffer_ == nullptr || dma_strip_ == nullptr || frame_done_ == nullptr || render_mutex_ == nullptr) {
-        ESP_LOGE(TAG, "Failed to allocate DMA framebuffer or synchronization objects");
+    if (framebuffer_ == nullptr || dma_strip_ == nullptr || frame_done_ == nullptr ||
+        render_mutex_ == nullptr || render_stopped_ == nullptr) {
+        ESP_LOGE(TAG, "Failed to allocate renderer resources; renderer disabled");
+        if (framebuffer_ != nullptr) heap_caps_free(framebuffer_);
+        if (dma_strip_ != nullptr) heap_caps_free(dma_strip_);
+        if (frame_done_ != nullptr) vSemaphoreDelete(frame_done_);
+        if (render_mutex_ != nullptr) vSemaphoreDelete(render_mutex_);
+        if (render_stopped_ != nullptr) vSemaphoreDelete(render_stopped_);
+        framebuffer_ = nullptr;
+        dma_strip_ = nullptr;
+        frame_done_ = nullptr;
+        render_mutex_ = nullptr;
+        render_stopped_ = nullptr;
     }
 }
 
 SpiDisplay::~SpiDisplay() {
-    running_ = false;
-    if (render_task_ != nullptr) {
-        vTaskDelete(render_task_);
+    running_.store(false);
+    if (render_task_ != nullptr && render_stopped_ != nullptr) {
+        // The task exits only after any queued SPI DMA transfer has completed.
+        xSemaphoreTake(render_stopped_, portMAX_DELAY);
         render_task_ = nullptr;
     }
+
+    // The SPI IO driver permits replacing a registered callback, including
+    // clearing it. Do this only after the renderer has stopped using the IO.
+    if (callback_registered_ && io_ != nullptr) {
+        esp_lcd_panel_io_callbacks_t callbacks = {};
+        esp_lcd_panel_io_register_event_callbacks(io_, &callbacks, nullptr);
+        callback_registered_ = false;
+    }
+
     if (framebuffer_ != nullptr) heap_caps_free(framebuffer_);
     if (dma_strip_ != nullptr) heap_caps_free(dma_strip_);
     if (frame_done_ != nullptr) vSemaphoreDelete(frame_done_);
     if (render_mutex_ != nullptr) vSemaphoreDelete(render_mutex_);
+    if (render_stopped_ != nullptr) vSemaphoreDelete(render_stopped_);
 }
 
 bool SpiDisplay::OnColorTransferDone(esp_lcd_panel_io_handle_t,
                                      esp_lcd_panel_io_event_data_t*, void* user_ctx) {
     auto* self = static_cast<SpiDisplay*>(user_ctx);
+    if (self == nullptr || self->frame_done_ == nullptr) return false;
     BaseType_t high_task_woken = pdFALSE;
     xSemaphoreGiveFromISR(self->frame_done_, &high_task_woken);
     return high_task_woken == pdTRUE;
@@ -132,17 +156,30 @@ void SpiDisplay::Unlock() {
 
 void SpiDisplay::SetupUI() {
     Display::SetupUI();
-    if (framebuffer_ == nullptr || dma_strip_ == nullptr || frame_done_ == nullptr || running_) return;
+    if (framebuffer_ == nullptr || dma_strip_ == nullptr || frame_done_ == nullptr ||
+        render_mutex_ == nullptr || render_stopped_ == nullptr || running_.load() ||
+        render_task_ != nullptr || io_ == nullptr || panel_ == nullptr) {
+        return;
+    }
 
     esp_lcd_panel_io_callbacks_t callbacks = {};
     callbacks.on_color_trans_done = OnColorTransferDone;
-    ESP_ERROR_CHECK(esp_lcd_panel_io_register_event_callbacks(io_, &callbacks, this));
+    const esp_err_t callback_err = esp_lcd_panel_io_register_event_callbacks(io_, &callbacks, this);
+    if (callback_err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to register SPI completion callback: %s", esp_err_to_name(callback_err));
+        return;
+    }
+    callback_registered_ = true;
 
-    running_ = true;
+    running_.store(true);
     const BaseType_t created = xTaskCreatePinnedToCore(
         RenderTask, "nostromo_halo", 4096, this, 3, &render_task_, 1);
     if (created != pdPASS) {
-        running_ = false;
+        running_.store(false);
+        esp_lcd_panel_io_callbacks_t empty_callbacks = {};
+        esp_lcd_panel_io_register_event_callbacks(io_, &empty_callbacks, nullptr);
+        callback_registered_ = false;
+        render_task_ = nullptr;
         ESP_LOGE(TAG, "Failed to create renderer task");
         return;
     }
@@ -294,7 +331,7 @@ void SpiDisplay::DrawFrame(uint32_t frame) {
     (void)frame;
 }
 void SpiDisplay::FlushFrame() {
-    if (framebuffer_ == nullptr) return;
+    if (framebuffer_ == nullptr || dma_strip_ == nullptr || frame_done_ == nullptr) return;
     // Keep the large canvas in PSRAM and use a small internal DMA strip.
     // This leaves internal SRAM available to the audio and networking tasks.
     for (int y = 0; y < height_; y += DMA_STRIP_ROWS) {
@@ -306,26 +343,37 @@ void SpiDisplay::FlushFrame() {
             dma_strip_[i] = static_cast<uint16_t>((pixel << 8) | (pixel >> 8));
         }
         while (xSemaphoreTake(frame_done_, 0) == pdTRUE) {}
-        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel_, 0, y, width_, y + rows, dma_strip_));
-        if (xSemaphoreTake(frame_done_, pdMS_TO_TICKS(100)) != pdTRUE) {
-            ESP_LOGW(TAG, "GC9A01 DMA strip timeout at row %d", y);
+
+        const esp_err_t draw_err = esp_lcd_panel_draw_bitmap(panel_, 0, y, width_, y + rows, dma_strip_);
+        if (draw_err != ESP_OK) {
+            ESP_LOGE(TAG, "GC9A01 DMA submit failed at row %d: %s", y, esp_err_to_name(draw_err));
             break;
         }
+
+        // The DMA buffer cannot be reused or freed until the driver callback
+        // confirms completion. Keep waiting after a diagnostic timeout.
+        if (xSemaphoreTake(frame_done_, pdMS_TO_TICKS(100)) != pdTRUE) {
+            ESP_LOGW(TAG, "GC9A01 DMA callback delayed at row %d; waiting for safe completion", y);
+            while (xSemaphoreTake(frame_done_, pdMS_TO_TICKS(1000)) != pdTRUE) {
+                ESP_LOGW(TAG, "Still waiting for GC9A01 DMA completion at row %d", y);
+            }
+        }
+        if (!running_.load()) break;
     }
 }
 
 void SpiDisplay::RenderTask(void* arg) {
     auto* self = static_cast<SpiDisplay*>(arg);
     uint32_t frame = 0;
-    while (self->running_) {
+    while (self->running_.load()) {
         if (self->Lock(20)) {
             self->DrawFrame(frame++);
             self->FlushFrame();
             self->Unlock();
         }
-        vTaskDelay(pdMS_TO_TICKS(50));
+        if (self->running_.load()) vTaskDelay(pdMS_TO_TICKS(50));
     }
-    self->render_task_ = nullptr;
+    xSemaphoreGive(self->render_stopped_);
     vTaskDelete(nullptr);
 }
 
