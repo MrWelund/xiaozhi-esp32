@@ -64,15 +64,19 @@ uint16_t Dim(uint16_t color, float amount) {
 void DrawArc(Canvas& canvas, int cx, int cy, int radius, float start_deg,
              float end_deg, uint16_t color, int thickness) {
     const int steps = std::max(2, static_cast<int>((end_deg - start_deg) * 0.55f));
-    int px = cx + static_cast<int>(std::lround(std::cos(start_deg * 0.0174532925f) * radius));
-    int py = cy + static_cast<int>(std::lround(std::sin(start_deg * 0.0174532925f) * radius));
-    for (int i = 1; i <= steps; ++i) {
-        const float a = (start_deg + (end_deg - start_deg) * i / steps) * 0.0174532925f;
-        const int x = cx + static_cast<int>(std::lround(std::cos(a) * radius));
-        const int y = cy + static_cast<int>(std::lround(std::sin(a) * radius));
-        canvas.DrawLine(px, py, x, y, color);
-        if (thickness > 1) canvas.DrawCircle(x, y, thickness / 2, color, 1);
-        px = x; py = y;
+    const int inner_offset = -(std::max(1, thickness) - 1) / 2;
+    const int outer_offset = std::max(1, thickness) / 2;
+    for (int offset = inner_offset; offset <= outer_offset; ++offset) {
+        const int r = radius + offset;
+        int px = cx + static_cast<int>(std::lround(std::cos(start_deg * 0.0174532925f) * r));
+        int py = cy + static_cast<int>(std::lround(std::sin(start_deg * 0.0174532925f) * r));
+        for (int i = 1; i <= steps; ++i) {
+            const float a = (start_deg + (end_deg - start_deg) * i / steps) * 0.0174532925f;
+            const int x = cx + static_cast<int>(std::lround(std::cos(a) * r));
+            const int y = cy + static_cast<int>(std::lround(std::sin(a) * r));
+            canvas.DrawLine(px, py, x, y, color);
+            px = x; py = y;
+        }
     }
 }
 }
@@ -212,9 +216,11 @@ void SpiDisplay::DrawFrame(uint32_t frame) {
     // Three engineered arc groups, each with a soft underglow and a crisp edge.
     const float arcs[][2] = {{-212.0f, -72.0f}, {-48.0f, 66.0f}, {91.0f, 310.0f}};
     for (const auto& arc : arcs) {
-        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.045f), 7);
-        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.13f + breathe*0.05f), 3);
-        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.48f + breathe*0.12f), 1);
+        // Broad low-intensity halo, a solid mid-band, and a bright inner edge.
+        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.025f), 13);
+        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.075f + breathe*0.025f), 9);
+        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.24f + breathe*0.08f), 5);
+        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.68f + breathe*0.12f), 2);
     }
     // Inner precision track.
     DrawArc(canvas, cx, cy, 86, -205.0f, 25.0f, Dim(accent, 0.13f), 1);
