@@ -38,3 +38,5 @@ jobs:
           name: NOSTROMO-ESP32-S3
           path: build/merged-binary.bin
           if-no-files-found: error
+
+# Trigger a fresh build after GitHub Actions was re-enabled.
