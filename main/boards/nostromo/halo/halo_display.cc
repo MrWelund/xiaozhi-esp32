@@ -271,7 +271,7 @@ void SpiDisplay::DrawFrame(uint32_t frame) {
     DrawText(clock, (width_ - static_cast<int>(std::strlen(clock)) * 24) / 2, 101, 4, WHITE);
     const int mode_width = static_cast<int>(std::strlen(mode)) * 6;
     DrawText(mode, (width_ - mode_width) / 2, 139, 1, Dim(accent, 0.95f));
-    canvas.FillRect({cx - 18, 153, cx + 18, 153}, Dim(accent, 0.35f));
+    canvas.FillRect({static_cast<int16_t>(cx - 18), 153, static_cast<int16_t>(cx + 18), 153}, Dim(accent, 0.35f));
 
     // Signal signature: its energy responds to the actual interaction state.
     const int baseline = 190;
