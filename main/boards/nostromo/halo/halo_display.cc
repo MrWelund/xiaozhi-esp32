@@ -261,8 +261,8 @@ void SpiDisplay::DrawFrame(uint32_t frame) {
                   local.tm_mday, local.tm_mon + 1, local.tm_year + 1900);
 
     // Centered hierarchy: date, dominant time, state.
-    DrawText(date, 72, 83, 1, Dim(WHITE, 0.48f));
-    DrawText(clock, 60, 101, 4, WHITE);
+    DrawText(date, (width_ - static_cast<int>(std::strlen(date)) * 6) / 2, 83, 1, Dim(WHITE, 0.48f));
+    DrawText(clock, (width_ - static_cast<int>(std::strlen(clock)) * 24) / 2, 101, 4, WHITE);
     const int mode_width = static_cast<int>(std::strlen(mode)) * 6;
     DrawText(mode, (width_ - mode_width) / 2, 139, 1, Dim(accent, 0.95f));
     canvas.FillRect({cx - 18, 153, cx + 18, 153}, Dim(accent, 0.35f));
