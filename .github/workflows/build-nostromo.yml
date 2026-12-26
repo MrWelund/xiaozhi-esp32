@@ -1,4 +1,5 @@
 name: Build NOSTROMO Firmware
+# Rebuild after the HALO reactor renderer update.
 
 on:
   workflow_dispatch:
