@@ -32,11 +32,13 @@ private:
     static constexpr int DMA_STRIP_ROWS = 10;
     SemaphoreHandle_t frame_done_ = nullptr;
     SemaphoreHandle_t render_mutex_ = nullptr;
+    SemaphoreHandle_t render_stopped_ = nullptr;
     TaskHandle_t render_task_ = nullptr;
     bool mirror_x_;
     bool mirror_y_;
     bool swap_xy_;
-    bool running_ = false;
+    std::atomic<bool> running_{false};
+    bool callback_registered_ = false;
     std::atomic<bool> processing_{false};
 
     static bool OnColorTransferDone(esp_lcd_panel_io_handle_t,
