@@ -13,6 +13,9 @@ public:
     ~OrbDisplay() override;
 
     void SetupUI() override;
+    // Принудительный режим; setStateAuto() возвращает режим устройства.
+    void setState(OrbState state) { orb_renderer_set_state(handle_, state); }
+    void setStateAuto() { orb_renderer_set_auto(handle_); }
     void SetChatMessage(const char* role, const char* content) override;
     void SetStatus(const char* status) override;
     void ShowNotification(const char* notification, int duration_ms = 3000) override;

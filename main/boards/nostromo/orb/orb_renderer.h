@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "orb_state.h"
+
 typedef struct orb_renderer_t* orb_renderer_handle_t;
 
 typedef struct {
@@ -28,6 +30,9 @@ esp_err_t orb_renderer_stop(orb_renderer_handle_t* handle, uint32_t timeout_ms =
 
 orb_renderer_handle_t orb_renderer_current();
 void orb_renderer_set_processing(orb_renderer_handle_t handle, bool on);
+// Принудительный режим (ORB_IDLE..ORB_SPEAK) и возврат к режиму устройства.
+void orb_renderer_set_state(orb_renderer_handle_t handle, OrbState state);
+void orb_renderer_set_auto(orb_renderer_handle_t handle);
 bool orb_renderer_lock(orb_renderer_handle_t handle, int timeout_ms);
 void orb_renderer_unlock(orb_renderer_handle_t handle);
 esp_err_t orb_renderer_get_stats(orb_renderer_handle_t handle, orb_renderer_stats_t* out);

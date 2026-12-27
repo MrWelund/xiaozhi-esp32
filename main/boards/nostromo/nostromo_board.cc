@@ -5,8 +5,10 @@
 #include "button.h"
 #include "config.h"
 #include "orb/orb_display.h"
+#include "orb/orb_level.h"
 
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <driver/spi_common.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
@@ -15,6 +17,28 @@
 
 
 #define TAG "NOSTROMO"
+
+// Тот же кодек и те же пины; дополнительно измеряет громкость проходящего PCM.
+class NostromoAudioCodec : public NoAudioCodecSimplex {
+public:
+    using NoAudioCodecSimplex::NoAudioCodecSimplex;
+
+protected:
+    int Read(int16_t* dest, int samples) override {
+        const int got = NoAudioCodecSimplex::Read(dest, samples);
+        nostromo::orb::MicMeter().Feed(dest, got, Now());
+        return got;
+    }
+
+    int Write(const int16_t* data, int samples) override {
+        // PCM до регулятора громкости и до I2S.
+        nostromo::orb::SpeakerMeter().Feed(data, samples, Now());
+        return NoAudioCodecSimplex::Write(data, samples);
+    }
+
+private:
+    static uint32_t Now() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+};
 
 class NostromoBoard : public WifiBoard {
 private:
@@ -85,7 +109,7 @@ public:
     }
 
     virtual AudioCodec* GetAudioCodec() override {
-        static NoAudioCodecSimplex audio_codec(
+        static NostromoAudioCodec audio_codec(
             AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
             AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK,
             AUDIO_I2S_SPK_GPIO_DOUT,
