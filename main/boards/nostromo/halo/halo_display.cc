@@ -228,71 +228,95 @@ void SpiDisplay::DrawFrame(uint32_t frame) {
     uint16_t accent = CYAN;
     const char* mode = "READY";
     float activity = 0.18f;
+    float spin_rate = 22.0f;
     if (state == kDeviceStateListening) {
-        accent = RED; mode = "LISTENING"; activity = 0.88f;
+        accent = RED; mode = "LISTENING"; activity = 0.88f; spin_rate = 68.0f;
     } else if (state == kDeviceStateSpeaking || state == kDeviceStateNotifying) {
-        accent = BLUE; mode = "TRANSMITTING"; activity = 0.95f;
+        accent = BLUE; mode = "TRANSMITTING"; activity = 0.95f; spin_rate = 46.0f;
     } else if (processing_.load()) {
-        accent = GREEN; mode = "PROCESSING"; activity = 0.72f;
+        accent = GREEN; mode = "PROCESSING"; activity = 0.72f; spin_rate = 34.0f;
     } else if (state == kDeviceStateFatalError) {
-        accent = RGB565(255, 150, 25); mode = "FAULT"; activity = 1.0f;
+        accent = RGB565(255, 150, 25); mode = "FAULT"; activity = 1.0f; spin_rate = 82.0f;
     }
 
     const float t = static_cast<float>(esp_timer_get_time()) / 1000000.0f;
-    const float breathe = 0.5f + 0.5f * std::sin(t * 0.72f);
-    const float phase = std::fmod(t * (state == kDeviceStateListening ? 112.0f : 48.0f), 360.0f);
+    const float breathe = 0.5f + 0.5f * std::sin(t * 0.82f);
+    const float phase = std::fmod(t * spin_rate, 360.0f);
     const int cx = width_ / 2;
     const int cy = height_ / 2;
 
-    // Reactor silhouette: layered light creates depth without a costly blur pass.
-    for (int r = 114; r >= 108; --r)
-        canvas.DrawCircle(cx, cy, r, Dim(accent, 0.018f + (114-r) * 0.004f), 1);
-    canvas.DrawCircle(cx, cy, 105, Dim(accent, 0.20f + breathe * 0.05f), 1);
-    canvas.DrawCircle(cx, cy, 101, Dim(accent, 0.08f), 1);
+    // Deep reactor shell: restrained concentric traces keep the black screen clean.
+    canvas.DrawCircle(cx, cy, 117, Dim(accent, 0.045f + breathe * 0.018f), 1);
+    canvas.DrawCircle(cx, cy, 113, Dim(accent, 0.085f + breathe * 0.025f), 1);
+    canvas.DrawCircle(cx, cy, 107, Dim(accent, 0.035f), 1);
 
-    // Three engineered arc groups, each with a soft underglow and a crisp edge.
-    const float arcs[][2] = {{-212.0f, -72.0f}, {-48.0f, 66.0f}, {91.0f, 310.0f}};
-    for (const auto& arc : arcs) {
-        // Broad low-intensity halo, a solid mid-band, and a bright inner edge.
-        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.025f), 13);
-        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.075f + breathe*0.025f), 9);
-        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.24f + breathe*0.08f), 5);
-        DrawArc(canvas, cx, cy, 96, arc[0], arc[1], Dim(accent, 0.68f + breathe*0.12f), 2);
-    }
-    // Inner precision track.
-    DrawArc(canvas, cx, cy, 86, -205.0f, 25.0f, Dim(accent, 0.13f), 1);
-    DrawArc(canvas, cx, cy, 86, 38.0f, 145.0f, Dim(accent, 0.13f), 1);
-    DrawArc(canvas, cx, cy, 86, 160.0f, 300.0f, Dim(accent, 0.13f), 1);
-
-    // Animated energy packet with a tapered luminous tail.
-    for (int k = 5; k >= 0; --k) {
-        const float ang = (phase - k * 3.2f) * 0.0174532925f;
-        const int x = cx + static_cast<int>(std::cos(ang) * 96);
-        const int y = cy + static_cast<int>(std::sin(ang) * 96);
-        canvas.DrawCircle(x, y, 2 + (5-k), Dim(accent, 0.06f + (5-k)*0.075f), 1);
-    }
-    const float packet = phase * 0.0174532925f;
-    const int px = cx + static_cast<int>(std::cos(packet) * 96);
-    const int py = cy + static_cast<int>(std::sin(packet) * 96);
-    canvas.DrawCircle(px, py, 5, Dim(accent, 0.32f), 1);
-    canvas.DrawCircle(px, py, 2, WHITE, 1);
-
-    // Four restrained mechanical index groups.
-    for (int i = 0; i < 48; ++i) {
-        const float angle = (-90.0f + i * 7.5f) * 0.0174532925f;
-        const bool major = (i % 4) == 0;
-        const int r1 = major ? 109 : 111;
-        const int r2 = major ? 116 : 114;
-        const int x1 = cx + static_cast<int>(std::cos(angle) * r1);
-        const int y1 = cy + static_cast<int>(std::sin(angle) * r1);
-        const int x2 = cx + static_cast<int>(std::cos(angle) * r2);
-        const int y2 = cy + static_cast<int>(std::sin(angle) * r2);
-        canvas.DrawLine(x1, y1, x2, y2, Dim(accent, major ? 0.34f : 0.12f));
+    // Sixty precision marks form a calibrated outer instrument bezel.
+    for (int i = 0; i < 60; ++i) {
+        const float a = (-90.0f + i * 6.0f) * 0.0174532925f;
+        const bool major = (i % 5) == 0;
+        const int r1 = major ? 109 : 112;
+        const int r2 = major ? 117 : 115;
+        const int x1 = cx + static_cast<int>(std::cos(a) * r1);
+        const int y1 = cy + static_cast<int>(std::sin(a) * r1);
+        const int x2 = cx + static_cast<int>(std::cos(a) * r2);
+        const int y2 = cy + static_cast<int>(std::sin(a) * r2);
+        const float shimmer = 0.10f + 0.12f * (0.5f + 0.5f * std::sin(t * 1.6f + i * 0.7f));
+        canvas.DrawLine(x1, y1, x2, y2, Dim(accent, major ? shimmer + 0.12f : shimmer));
     }
 
-    // Central instrument face: a quiet dark core with fine concentric boundaries.
-    canvas.DrawCircle(cx, cy, 73, Dim(accent, 0.10f), 1);
-    canvas.DrawCircle(cx, cy, 69, Dim(accent, 0.055f), 1);
+    // Three independently moving reactor blades. Their soft underlayers create
+    // a glow impression without a framebuffer blur or extra memory.
+    const float blade[][2] = {{-214.0f, -126.0f}, {-34.0f, 42.0f}, {104.0f, 184.0f}};
+    for (const auto& arc : blade) {
+        const float a0 = arc[0] + phase;
+        const float a1 = arc[1] + phase;
+        DrawArc(canvas, cx, cy, 97, a0, a1, Dim(accent, 0.035f + breathe * 0.018f), 13);
+        DrawArc(canvas, cx, cy, 97, a0, a1, Dim(accent, 0.11f + breathe * 0.035f), 8);
+        DrawArc(canvas, cx, cy, 97, a0, a1, Dim(accent, 0.34f + breathe * 0.10f), 4);
+        DrawArc(canvas, cx, cy, 97, a0, a1, Dim(accent, 0.78f + breathe * 0.12f), 1);
+    }
+
+    // Counter-rotating inner tracks add depth and make the ring feel mechanical.
+    const float inner_phase = -phase * 0.42f;
+    DrawArc(canvas, cx, cy, 87, -205.0f + inner_phase, -116.0f + inner_phase,
+            Dim(accent, 0.22f + breathe * 0.06f), 1);
+    DrawArc(canvas, cx, cy, 87, -22.0f + inner_phase, 54.0f + inner_phase,
+            Dim(accent, 0.18f + breathe * 0.05f), 1);
+    DrawArc(canvas, cx, cy, 87, 112.0f + inner_phase, 166.0f + inner_phase,
+            Dim(accent, 0.20f + breathe * 0.05f), 1);
+
+    // Three energy packets travel around the reactor with short tapered tails.
+    for (int packet_index = 0; packet_index < 3; ++packet_index) {
+        const float packet_angle = (phase + packet_index * 120.0f) * 0.0174532925f;
+        const float direction = packet_index == 1 ? -1.0f : 1.0f;
+        for (int k = 4; k >= 0; --k) {
+            const float a = packet_angle - direction * k * 2.8f * 0.0174532925f;
+            const int x = cx + static_cast<int>(std::cos(a) * 97);
+            const int y = cy + static_cast<int>(std::sin(a) * 97);
+            canvas.DrawCircle(x, y, 1 + (4 - k), Dim(accent, 0.08f + (4 - k) * 0.13f), 1);
+        }
+        const int px = cx + static_cast<int>(std::cos(packet_angle) * 97);
+        const int py = cy + static_cast<int>(std::sin(packet_angle) * 97);
+        canvas.DrawCircle(px, py, 5, Dim(accent, 0.38f), 1);
+        canvas.DrawCircle(px, py, 2, WHITE, 1);
+    }
+
+    // Radial energy fins pulse at the perimeter of the inner chamber.
+    for (int i = 0; i < 12; ++i) {
+        const float a = (phase * 0.18f + i * 30.0f) * 0.0174532925f;
+        const float pulse = 0.5f + 0.5f * std::sin(t * 2.2f - i * 0.9f);
+        const int r1 = 77;
+        const int r2 = 81 + static_cast<int>(pulse * 5.0f);
+        const int x1 = cx + static_cast<int>(std::cos(a) * r1);
+        const int y1 = cy + static_cast<int>(std::sin(a) * r1);
+        const int x2 = cx + static_cast<int>(std::cos(a) * r2);
+        const int y2 = cy + static_cast<int>(std::sin(a) * r2);
+        canvas.DrawLine(x1, y1, x2, y2, Dim(accent, 0.18f + pulse * 0.34f));
+    }
+
+    // Central instrument chamber.
+    canvas.DrawCircle(cx, cy, 73, Dim(accent, 0.12f + breathe * 0.025f), 1);
+    canvas.DrawCircle(cx, cy, 69, Dim(accent, 0.065f), 1);
 
     std::time_t now = std::time(nullptr);
     std::tm local{};
@@ -303,31 +327,33 @@ void SpiDisplay::DrawFrame(uint32_t frame) {
     std::snprintf(date, sizeof(date), "%02d.%02d.%04d",
                   local.tm_mday, local.tm_mon + 1, local.tm_year + 1900);
 
-    // Centered hierarchy: date, dominant time, state.
-    DrawText(date, (width_ - static_cast<int>(std::strlen(date)) * 6) / 2, 83, 1, Dim(WHITE, 0.48f));
+    DrawText(date, (width_ - static_cast<int>(std::strlen(date)) * 6) / 2, 83, 1, Dim(WHITE, 0.50f));
     DrawText(clock, (width_ - static_cast<int>(std::strlen(clock)) * 24) / 2, 101, 4, WHITE);
     const int mode_width = static_cast<int>(std::strlen(mode)) * 6;
-    DrawText(mode, (width_ - mode_width) / 2, 139, 1, Dim(accent, 0.95f));
-    canvas.FillRect({static_cast<int16_t>(cx - 18), 153, static_cast<int16_t>(cx + 18), 153}, Dim(accent, 0.35f));
+    DrawText(mode, (width_ - mode_width) / 2, 139, 1, Dim(accent, 0.98f));
+    canvas.FillRect({static_cast<int16_t>(cx - 20), 153, static_cast<int16_t>(cx + 20), 153},
+                    Dim(accent, 0.48f + breathe * 0.12f));
 
-    // Signal signature: its energy responds to the actual interaction state.
+    // Audio signature remains a lightweight state-reactive placeholder for now.
+    // The real microphone/speaker PCM feed is a separate next-stage integration.
     const int baseline = 190;
     const int points = 45;
     const float signal_gain = 2.0f + activity * (state == kDeviceStateListening ? 11.0f : 7.0f);
     int last_x = 28;
     int last_y = baseline;
     for (int i = 1; i < points; ++i) {
-        const float u = (i - (points-1)*0.5f) / ((points-1)*0.5f);
-        const float envelope = 0.12f + 0.88f * std::exp(-u*u*4.2f);
-        const float carrier = std::sin(i*0.39f - t*(1.1f + activity*2.8f));
-        const float detail = 0.24f * std::sin(i*0.91f + t*1.7f);
-        const int x = 28 + i*4;
-        const int y = baseline + static_cast<int>((carrier + detail)*signal_gain*envelope);
-        canvas.DrawLine(last_x, last_y, x, y, Dim(accent, 0.70f));
-        last_x = x; last_y = y;
+        const float u = (i - (points - 1) * 0.5f) / ((points - 1) * 0.5f);
+        const float envelope = 0.12f + 0.88f * std::exp(-u * u * 4.2f);
+        const float carrier = std::sin(i * 0.39f - t * (1.1f + activity * 2.8f));
+        const float detail = 0.24f * std::sin(i * 0.91f + t * 1.7f);
+        const int x = 28 + i * 4;
+        const int y = baseline + static_cast<int>((carrier + detail) * signal_gain * envelope);
+        canvas.DrawLine(last_x, last_y, x, y, Dim(accent, 0.76f));
+        last_x = x;
+        last_y = y;
     }
-    canvas.FillRect({28, baseline, 34, baseline}, Dim(accent, 0.65f));
-    canvas.FillRect({206, baseline, 212, baseline}, Dim(accent, 0.65f));
+    canvas.FillRect({28, baseline, 34, baseline}, Dim(accent, 0.72f));
+    canvas.FillRect({206, baseline, 212, baseline}, Dim(accent, 0.72f));
     (void)frame;
 }
 void SpiDisplay::FlushFrame() {
