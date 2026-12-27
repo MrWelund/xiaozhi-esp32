@@ -4,7 +4,7 @@
 #include "device_state.h"
 #include "button.h"
 #include "config.h"
-#include "halo/halo_display.h"
+#include "orb/orb_display.h"
 
 #include <esp_log.h>
 #include <driver/spi_common.h>
@@ -58,8 +58,9 @@ private:
         ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel_, false));
         ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, true));
 
-        display_ = new nostromo::halo::SpiDisplay(panel_io_, panel_,
-            DISPLAY_WIDTH, DISPLAY_HEIGHT, true, false, false);
+        static_assert(DISPLAY_WIDTH == 240 && DISPLAY_HEIGHT == 240,
+                      "Orb Renderer requires a 240x240 GC9A01 panel");
+        display_ = new nostromo::orb::OrbDisplay(panel_io_, panel_);
 
         ESP_LOGI(TAG, "GC9A01 display initialized");
     }
