@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import JSONResponse
 
 from .config import Settings
+from .memory import MemoryStore
 from .protocol import ProtocolError, make_server_hello, parse_json_message
 from .realtime import RealtimeBridge, RealtimeSessionError
 
@@ -19,7 +20,7 @@ load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("nostromo.server")
 
-app = FastAPI(title="NOSTROMO CLOUD", version="0.1.0")
+app = FastAPI(title="NOSTROMO CLOUD", version="0.2.0")
 
 
 def _settings() -> Settings:
@@ -61,7 +62,6 @@ async def ota_configuration(request: Request):
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="OTA request body must be a JSON object")
 
-    # Explicit version=1 clears any previously saved v2/v3 transport selection in NVS.
     response = {
         "websocket": {
             "url": settings.websocket_public_url,
@@ -89,7 +89,8 @@ async def device_websocket(websocket: WebSocket):
     if not hmac.compare_digest(supplied_token, settings.device_token):
         await websocket.close(code=1008, reason="unauthorized")
         return
-    if not settings.allows_device(websocket.headers.get("device-id")):
+    device_id = websocket.headers.get("device-id", "").strip().upper()
+    if not settings.allows_device(device_id):
         await websocket.close(code=1008, reason="device is not registered")
         return
     if not websocket.headers.get("client-id"):
@@ -118,14 +119,27 @@ async def device_websocket(websocket: WebSocket):
             separators=(",", ":"),
         ))
         logger.info(
-            "Device connected: device=%s client=%s protocol=%s frame=%sms",
-            websocket.headers.get("device-id"),
+            "Device connected: device=%s client=%s protocol=%s frame=%sms memory=%s",
+            device_id,
             websocket.headers.get("client-id"),
             protocol_version,
             frame_duration,
+            "enabled" if settings.memory_enabled else "disabled",
         )
 
-        bridge = RealtimeBridge(websocket, settings, protocol_version, frame_duration)
+        memory_store = (
+            MemoryStore(settings.memory_db_path, enabled=True)
+            if settings.memory_enabled
+            else None
+        )
+        bridge = RealtimeBridge(
+            websocket,
+            settings,
+            protocol_version,
+            frame_duration,
+            device_id=device_id,
+            memory_store=memory_store,
+        )
         bridge.session_id = session_id
         await bridge.run()
     except WebSocketDisconnect:

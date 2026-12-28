@@ -9,9 +9,26 @@ This folder is an isolated server-side prototype. It does not alter the NOSTROMO
 - Protocol v1 raw-Opus packet transport (the OTA response deliberately pins version 1).
 - Opus 16 kHz mono ↔ PCM16 24 kHz mono conversion.
 - OpenAI Realtime speech-to-speech session with semantic VAD.
-- Docker packaging and tests for packet framing, audio conversion, enrollment and OTA configuration.
+- Input and output speech transcripts stored as per-device cloud memory.
+- SQLite persistence with device isolation, idempotent event writes, context replay, and a per-device deletion method.
+- Docker packaging and automated protocol, audio, memory and enrollment tests.
 
-Not implemented yet: persistent cloud memory, tools/MCP forwarding, per-device token provisioning, playback-position acknowledgements/truncation, deployment infrastructure, and hardware-in-the-loop verification.
+## Cloud memory
+
+The gateway stores **text transcripts only**; raw microphone and speaker audio are not written to disk. The first memory layer is episodic: recent user and assistant utterances are restored as context when the device reconnects. Assistant utterances are saved only after a response completes; cancelled/partial responses are discarded. Realtime input transcription is provided by a separate transcription model and has its own usage/billing.
+
+Memory settings:
+- `MEMORY_ENABLED=true` enables transcript persistence (default).
+- `MEMORY_DB_PATH=/data/nostromo_memory.sqlite3` selects the SQLite database.
+
+The Docker image exposes `/data` as a volume. Use a persistent named volume, for example:
+
+```bash
+docker volume create nostromo-memory
+docker run --env-file .env -v nostromo-memory:/data -p 8000:8000 nostromo-cloud
+```
+
+The database is plaintext SQLite. Keep its volume private and use encrypted storage at the hosting-provider level before storing real conversations. Disable memory with `MEMORY_ENABLED=false`, or call `MemoryStore.forget_device(device_id)` from an authenticated administrative workflow to delete one device's records. An owner-facing memory-management API and semantic fact extraction are not included yet.
 
 ## Requirements
 
@@ -51,7 +68,7 @@ For Docker:
 
 ```bash
 docker build -t nostromo-cloud .
-docker run --env-file .env -p 8000:8000 nostromo-cloud
+docker run --env-file .env -v nostromo-memory:/data -p 8000:8000 nostromo-cloud
 ```
 
 The app listens on HTTP port 8000. Put it behind a TLS reverse proxy or a managed host that provides HTTPS/WSS.
@@ -77,9 +94,10 @@ NOSTROMO CLOUD gateway
        v
 OpenAI Realtime API (speech-to-speech, semantic VAD)
        |
-       | PCM16 24 kHz / audio events
+       | audio + transcript events
        v
 NOSTROMO CLOUD gateway
+       | SQLite per-device memory (text only)
        | resample / Opus encode / binary protocol v1
        v
 NOSTROMO ESP32 speaker + unchanged Orb Renderer

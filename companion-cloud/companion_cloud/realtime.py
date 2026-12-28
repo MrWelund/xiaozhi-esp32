@@ -10,6 +10,7 @@ from websockets.asyncio.client import connect
 
 from .audio import OpusPcmBridge
 from .config import Settings
+from .memory import MemoryStore
 from .protocol import pack_audio_packet, parse_audio_packet, parse_json_message
 
 logger = logging.getLogger("nostromo.realtime")
@@ -20,14 +21,61 @@ class RealtimeSessionError(RuntimeError):
 
 
 class RealtimeBridge:
-    def __init__(self, device_ws, settings: Settings, protocol_version: int, frame_duration_ms: int):
+    def __init__(
+        self,
+        device_ws,
+        settings: Settings,
+        protocol_version: int,
+        frame_duration_ms: int,
+        device_id: str = "",
+        memory_store: MemoryStore | None = None,
+    ):
         self.device_ws = device_ws
         self.settings = settings
         self.protocol_version = protocol_version
+        self.device_id = (device_id or "").strip().upper()
+        self.memory_store = memory_store
         self.codec = OpusPcmBridge(frame_duration_ms)
         self.session_id = ""
         self.tts_active = False
         self._upstream = None
+        self._pending_assistant_transcripts: dict[str, dict[str, tuple[str, str]]] = {}
+
+    def _remember_server_event(self, event: dict) -> None:
+        if self.memory_store is None or not self.device_id:
+            return
+
+        event_type = event.get("type")
+        if event_type == "conversation.item.input_audio_transcription.completed":
+            transcript = event.get("transcript", "")
+            self.memory_store.store_message(
+                self.device_id,
+                "user",
+                transcript,
+                event.get("event_id", ""),
+            )
+        elif event_type == "response.output_audio_transcript.done":
+            transcript = event.get("transcript", "")
+            response_id = event.get("response_id", "")
+            item_id = event.get("item_id", "")
+            event_id = event.get("event_id", "")
+            if transcript and response_id and item_id and event_id:
+                self._pending_assistant_transcripts.setdefault(response_id, {})[item_id] = (
+                    transcript,
+                    event_id,
+                )
+        elif event_type == "response.done":
+            response = event.get("response") or {}
+            response_id = response.get("id", "")
+            status = response.get("status", "")
+            pending = self._pending_assistant_transcripts.pop(response_id, {})
+            # A cancelled/incomplete answer may contain speech the owner never heard.
+            # Do not place that partial answer into long-term conversation memory.
+            if status == "completed":
+                for transcript, event_id in pending.values():
+                    self.memory_store.store_message(
+                        self.device_id, "assistant", transcript, event_id
+                    )
 
     async def _send_device_json(self, message: dict) -> None:
         await self.device_ws.send_text(json.dumps(message, ensure_ascii=False, separators=(",", ":")))
@@ -59,6 +107,12 @@ class RealtimeBridge:
             await upstream.close()
             raise RealtimeSessionError(f"Realtime did not create a session: {first.get('type')}")
 
+        instructions = self.settings.nostromo_instructions
+        if self.memory_store is not None:
+            remembered_context = self.memory_store.build_context(self.device_id)
+            if remembered_context:
+                instructions += "\n\n" + remembered_context
+
         await upstream.send(json.dumps({
             "type": "session.update",
             "session": {
@@ -67,6 +121,10 @@ class RealtimeBridge:
                 "audio": {
                     "input": {
                         "format": {"type": "audio/pcm", "rate": OpusPcmBridge.REALTIME_RATE},
+                        "transcription": {
+                            "model": "gpt-transcribe",
+                            "languages": ["ru"],
+                        },
                         "turn_detection": {
                             "type": "semantic_vad",
                             "interrupt_response": True,
@@ -78,7 +136,7 @@ class RealtimeBridge:
                         "voice": self.settings.realtime_voice,
                     },
                 },
-                "instructions": self.settings.nostromo_instructions,
+                "instructions": instructions,
             },
         }))
 
@@ -127,6 +185,7 @@ class RealtimeBridge:
     async def _realtime_to_device(self) -> None:
         async for raw in self._upstream:
             event = json.loads(raw)
+            self._remember_server_event(event)
             event_type = event.get("type")
 
             if event_type == "input_audio_buffer.speech_started":
