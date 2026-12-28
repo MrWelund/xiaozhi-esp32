@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import os
+import time
+import uuid
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+
+from .config import Settings
+from .protocol import ProtocolError, make_server_hello, parse_json_message
+from .realtime import RealtimeBridge, RealtimeSessionError
+
+load_dotenv()
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+logger = logging.getLogger("nostromo.server")
+
+app = FastAPI(title="NOSTROMO CLOUD", version="0.1.0")
+
+
+def _settings() -> Settings:
+    settings = Settings.from_env()
+    try:
+        settings.validate()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return settings
+
+
+def _bearer_token(header: str | None) -> str:
+    if not header:
+        return ""
+    scheme, _, value = header.partition(" ")
+    return value.strip() if scheme.lower() == "bearer" else ""
+
+
+@app.get("/health")
+async def health() -> dict:
+    return {"service": "nostromo-cloud", "status": "ok"}
+
+
+@app.post("/xiaozhi/ota/")
+async def ota_configuration(request: Request):
+    settings = _settings()
+    # Keep the prototype single-device but require the firmware's standard identity headers.
+    device_id = request.headers.get("Device-Id", "").strip()
+    client_id = request.headers.get("Client-Id", "").strip()
+    if not device_id or not client_id:
+        raise HTTPException(status_code=400, detail="Device-Id and Client-Id headers are required")
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="OTA request must contain JSON") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="OTA request body must be a JSON object")
+
+    # Explicit version=1 clears any previously saved v2/v3 transport selection in NVS.
+    response = {
+        "websocket": {
+            "url": settings.websocket_public_url,
+            "token": settings.device_token,
+            "version": 1,
+        },
+        "server_time": {
+            "timestamp": int(time.time() * 1000),
+            "timezone_offset": 0,
+        },
+    }
+    return JSONResponse(response)
+
+
+@app.websocket("/xiaozhi/v1/")
+async def device_websocket(websocket: WebSocket):
+    settings = Settings.from_env()
+    try:
+        settings.validate()
+    except RuntimeError:
+        await websocket.close(code=1013, reason="NOSTROMO CLOUD is not configured")
+        return
+
+    supplied_token = _bearer_token(websocket.headers.get("authorization"))
+    if not hmac.compare_digest(supplied_token, settings.device_token):
+        await websocket.close(code=1008, reason="unauthorized")
+        return
+    if not websocket.headers.get("device-id") or not websocket.headers.get("client-id"):
+        await websocket.close(code=1008, reason="missing device identity")
+        return
+
+    await websocket.accept()
+    session_id = str(uuid.uuid4())
+    try:
+        raw_hello = await websocket.receive_text()
+        hello = parse_json_message(raw_hello)
+        if hello.get("type") != "hello" or hello.get("transport") != "websocket":
+            raise ProtocolError("expected WebSocket hello message")
+        audio_params = hello.get("audio_params") or {}
+        if audio_params.get("format") != "opus":
+            raise ProtocolError("only Opus audio is supported")
+        if audio_params.get("sample_rate") != 16000 or audio_params.get("channels") != 1:
+            raise ProtocolError("prototype requires mono Opus at 16 kHz")
+        frame_duration = int(audio_params.get("frame_duration", 60))
+        protocol_version = int(hello.get("version", 1))
+        if protocol_version not in (1, 2, 3):
+            raise ProtocolError(f"unsupported protocol version {protocol_version}")
+
+        await websocket.send_text(json.dumps(
+            make_server_hello(session_id, sample_rate=16000, frame_duration=frame_duration),
+            separators=(",", ":"),
+        ))
+        logger.info(
+            "Device connected: device=%s client=%s protocol=%s frame=%sms",
+            websocket.headers.get("device-id"),
+            websocket.headers.get("client-id"),
+            protocol_version,
+            frame_duration,
+        )
+
+        bridge = RealtimeBridge(websocket, settings, protocol_version, frame_duration)
+        bridge.session_id = session_id
+        await bridge.run()
+    except WebSocketDisconnect:
+        logger.info("Device disconnected: session=%s", session_id)
+    except (ProtocolError, RealtimeSessionError, ValueError) as exc:
+        logger.warning("Session %s ended: %s", session_id, exc)
+        try:
+            await websocket.close(code=1003, reason=str(exc)[:120])
+        except RuntimeError:
+            pass
+    except Exception:
+        logger.exception("Unexpected gateway error: session=%s", session_id)
+        try:
+            await websocket.close(code=1011, reason="gateway error")
+        except RuntimeError:
+            pass
