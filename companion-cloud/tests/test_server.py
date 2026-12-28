@@ -96,3 +96,66 @@ def test_memory_admin_can_read_and_delete_only_registered_device(monkeypatch, tm
     assert read.json()["recent_conversations"][0]["text"] == "Удалить эту запись"
     assert deleted.status_code == 200
     assert deleted.json()["deleted_records"] == 2
+
+
+def test_ota_uses_individual_device_token(monkeypatch):
+    from companion_cloud.config import Settings
+
+    per_device_token = "N" * 48
+    monkeypatch.setattr(
+        server,
+        "_settings",
+        lambda: Settings(
+            openai_api_key="test-openai-key",
+            device_token="S" * 48,
+            websocket_public_url="wss://cloud.example/xiaozhi/v1/",
+            realtime_model="gpt-realtime-2.1",
+            realtime_voice="marin",
+            nostromo_instructions="You are NOSTROMO.",
+            allowed_device_ids=frozenset({ALLOWED_MAC}),
+            device_tokens={ALLOWED_MAC: per_device_token},
+        ),
+    )
+    headers = {"Device-Id": ALLOWED_MAC, "Client-Id": "device-uuid"}
+    with TestClient(server.app) as client:
+        response = client.post("/xiaozhi/ota/", headers=headers, json={})
+    assert response.status_code == 200
+    assert response.json()["websocket"]["token"] == per_device_token
+
+
+def test_websocket_authenticates_with_token_assigned_to_device(monkeypatch):
+    import os
+
+    async def fake_run(self):
+        return None
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    monkeypatch.setenv("DEVICE_TOKEN", "")
+    monkeypatch.setenv("DEVICE_TOKENS_JSON", '{"' + ALLOWED_MAC + '": "' + ("N" * 48) + '"}')
+    monkeypatch.setenv("ALLOWED_DEVICE_IDS", ALLOWED_MAC)
+    monkeypatch.setenv("WEBSOCKET_PUBLIC_URL", "wss://cloud.example/xiaozhi/v1/")
+    monkeypatch.setenv("MEMORY_ENABLED", "false")
+    monkeypatch.setattr("companion_cloud.server.RealtimeBridge.run", fake_run)
+
+    headers = {
+        "Authorization": "Bearer " + ("N" * 48),
+        "Device-Id": ALLOWED_MAC,
+        "Client-Id": "device-uuid",
+    }
+    hello = {
+        "type": "hello",
+        "version": 1,
+        "transport": "websocket",
+        "audio_params": {
+            "format": "opus",
+            "sample_rate": 16000,
+            "channels": 1,
+            "frame_duration": 60,
+        },
+    }
+    with TestClient(server.app) as client:
+        with client.websocket_connect("/xiaozhi/v1/", headers=headers) as websocket:
+            websocket.send_json(hello)
+            reply = websocket.receive_json()
+    assert reply["type"] == "hello"
+    assert reply["transport"] == "websocket"
