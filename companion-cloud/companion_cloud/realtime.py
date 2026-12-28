@@ -193,6 +193,7 @@ class RealtimeBridge:
                 self.codec.reset_output_buffer()
                 await self._set_tts("stop")
             elif event_type == "response.created":
+                self.codec.reset_output_buffer()
                 await self._set_tts("start")
             elif event_type == "response.output_audio.delta":
                 await self._set_tts("start")
@@ -202,7 +203,15 @@ class RealtimeBridge:
                         pack_audio_packet(opus_packet, self.protocol_version)
                     )
             elif event_type == "response.done":
-                self.codec.reset_output_buffer()
+                response = event.get("response") or {}
+                response_status = response.get("status", "")
+                if response_status in {"completed", "incomplete"}:
+                    for opus_packet in self.codec.finish_output_response():
+                        await self.device_ws.send_bytes(
+                            pack_audio_packet(opus_packet, self.protocol_version)
+                        )
+                else:
+                    self.codec.reset_output_buffer()
                 await self._set_tts("stop")
             elif event_type == "error":
                 error = event.get("error", {})
