@@ -59,7 +59,6 @@ class RealtimeBridge:
             await upstream.close()
             raise RealtimeSessionError(f"Realtime did not create a session: {first.get('type')}")
 
-        # The model is selected in the WebSocket URL and is immutable in session.update.
         await upstream.send(json.dumps({
             "type": "session.update",
             "session": {
@@ -115,9 +114,11 @@ class RealtimeBridge:
             event = parse_json_message(raw_text)
             event_type = event.get("type")
             if event_type == "abort":
-                # The device may have detected a wake word or an explicit user abort.
-                await self._upstream.send(json.dumps({"type": "response.cancel"}))
-                await self._set_tts("stop")
+                # Do not send response.cancel for a listening-only wake-word event.
+                if self.tts_active:
+                    await self._upstream.send(json.dumps({"type": "response.cancel"}))
+                    await self._set_tts("stop")
+                self.codec.reset_output_buffer()
             elif event_type == "listen" and event.get("state") == "stop":
                 logger.debug("Device listen-stop received for session %s", self.session_id)
             elif event_type == "mcp":
@@ -129,7 +130,8 @@ class RealtimeBridge:
             event_type = event.get("type")
 
             if event_type == "input_audio_buffer.speech_started":
-                # VAD cancels the active response; stop queued future playback without waiting.
+                # Realtime cancels automatically; clear partial samples and stop local playback.
+                self.codec.reset_output_buffer()
                 await self._set_tts("stop")
             elif event_type == "response.created":
                 await self._set_tts("start")
@@ -141,6 +143,7 @@ class RealtimeBridge:
                         pack_audio_packet(opus_packet, self.protocol_version)
                     )
             elif event_type == "response.done":
+                self.codec.reset_output_buffer()
                 await self._set_tts("stop")
             elif event_type == "error":
                 error = event.get("error", {})

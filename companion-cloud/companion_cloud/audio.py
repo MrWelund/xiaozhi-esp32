@@ -34,6 +34,11 @@ class OpusPcmBridge:
         )
         return np.clip(np.rint(converted), -32768, 32767).astype(np.int16)
 
+    def reset_output_buffer(self) -> None:
+        """Discard partial PCM samples from an interrupted assistant response."""
+        self._output_pcm = np.empty(0, dtype=np.int16)
+        self._odd_byte = b""
+
     def opus_to_realtime_pcm(self, packet: bytes) -> bytes:
         try:
             pcm = self.decoder.decode(packet, self.frame_samples, False)

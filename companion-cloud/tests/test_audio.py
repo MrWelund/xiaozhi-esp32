@@ -18,3 +18,14 @@ def test_opus_pcm_bridge_encodes_a_realtime_frame():
     assert packets[0]
     decoded = codec.opus_to_realtime_pcm(packets[0])
     assert len(decoded) > 0
+
+
+def test_output_buffer_can_be_flushed_on_interruption():
+    codec = OpusPcmBridge(frame_duration_ms=20)
+    # 10 ms at 24 kHz becomes 160 samples at 16 kHz, less than one 20 ms Opus frame.
+    half_frame = np.zeros(240, dtype="<i2").tobytes()
+    assert codec.realtime_pcm_to_opus(half_frame) == []
+    assert codec._output_pcm.size > 0
+    codec.reset_output_buffer()
+    assert codec._output_pcm.size == 0
+    assert codec._odd_byte == b""
