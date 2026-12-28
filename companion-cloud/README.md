@@ -10,7 +10,7 @@ This folder is an isolated server-side prototype. It does not alter the NOSTROMO
 - Opus 16 kHz mono ↔ PCM16 24 kHz mono conversion.
 - OpenAI Realtime speech-to-speech session with semantic VAD.
 - Input and output speech transcripts stored as per-device cloud memory.
-- SQLite persistence with device isolation, idempotent event writes, context replay, and a per-device deletion method.
+- SQLite persistence with device isolation, idempotent event writes, context replay, and authenticated per-device memory deletion.
 - Docker packaging and automated protocol, audio, memory and enrollment tests.
 
 ## Cloud memory
@@ -20,6 +20,7 @@ The gateway stores **text transcripts only**; raw microphone and speaker audio a
 Memory settings:
 - `MEMORY_ENABLED=true` enables transcript persistence (default).
 - `MEMORY_DB_PATH=/data/nostromo_memory.sqlite3` selects the SQLite database.
+- `MEMORY_ADMIN_TOKEN` is a separate secret (minimum 32 characters) for the owner-only deletion endpoint.
 
 The Docker image exposes `/data` as a volume. Use a persistent named volume, for example:
 
@@ -28,7 +29,17 @@ docker volume create nostromo-memory
 docker run --env-file .env -v nostromo-memory:/data -p 8000:8000 nostromo-cloud
 ```
 
-The database is plaintext SQLite. Keep its volume private and use encrypted storage at the hosting-provider level before storing real conversations. Disable memory with `MEMORY_ENABLED=false`, or call `MemoryStore.forget_device(device_id)` from an authenticated administrative workflow to delete one device's records. An owner-facing memory-management API and semantic fact extraction are not included yet.
+The database is plaintext SQLite. Keep its volume private and use encrypted storage at the hosting-provider level before storing real conversations. Disable memory with `MEMORY_ENABLED=false`.
+
+Delete one device's records using the separate admin token:
+
+```bash
+curl -X DELETE 'https://<your-host>/admin/memory' \
+  -H "Authorization: Bearer $MEMORY_ADMIN_TOKEN" \
+  -H "Device-Id: AA:BB:CC:DD:EE:FF"
+```
+
+Semantic fact extraction, memory search beyond the recent transcript window, and an owner-facing memory browser are not included yet.
 
 ## Requirements
 
@@ -36,6 +47,7 @@ The database is plaintext SQLite. Keep its volume private and use encrypted stor
 - A server with public HTTPS/WSS ingress (not a home PC)
 - OpenAI API key with Realtime API access
 - A long random device token
+- A different long random memory admin token
 - The NOSTROMO board's MAC address for the prototype device allowlist
 
 ## Configure
@@ -44,10 +56,11 @@ Copy `.env.example` to `.env` and set:
 
 - `OPENAI_API_KEY`
 - `DEVICE_TOKEN` — use a random secret of at least 32 characters
+- `MEMORY_ADMIN_TOKEN` — use a different random secret of at least 32 characters
 - `ALLOWED_DEVICE_IDS` — comma-separated MAC allowlist; for this single-device prototype, enter the NOSTROMO MAC address from its boot log
 - `WEBSOCKET_PUBLIC_URL` — public WSS URL ending in `/xiaozhi/v1/`
 
-The OTA endpoint will not return a WebSocket token to a device whose MAC is not allowlisted. The ESP32 uses the returned token as `Authorization: Bearer <DEVICE_TOKEN>`. Do not put the OpenAI key in firmware.
+The OTA endpoint will not return a WebSocket token to a device whose MAC is not allowlisted. The ESP32 uses the returned token as `Authorization: Bearer <DEVICE_TOKEN>`. Do not put the OpenAI key or memory admin token in firmware.
 
 The MAC allowlist is only a first enrollment guard, not cryptographic device identity. Before public production use, move to per-device credentials and a persistent device registry.
 
