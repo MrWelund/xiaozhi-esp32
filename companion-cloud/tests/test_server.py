@@ -159,3 +159,27 @@ def test_websocket_authenticates_with_token_assigned_to_device(monkeypatch):
             reply = websocket.receive_json()
     assert reply["type"] == "hello"
     assert reply["transport"] == "websocket"
+
+
+def test_ota_selects_timestamped_protocol_v2_only_when_configured(monkeypatch):
+    from companion_cloud.config import Settings
+
+    monkeypatch.setattr(
+        server,
+        "_settings",
+        lambda: Settings(
+            openai_api_key="test-openai-key",
+            device_token=TOKEN,
+            websocket_public_url="wss://cloud.example/xiaozhi/v1/",
+            realtime_model="gpt-realtime-2.1",
+            realtime_voice="marin",
+            nostromo_instructions="You are NOSTROMO.",
+            allowed_device_ids=frozenset({ALLOWED_MAC}),
+            websocket_protocol_version=2,
+        ),
+    )
+    headers = {"Device-Id": ALLOWED_MAC, "Client-Id": "device-uuid"}
+    with TestClient(server.app) as client:
+        response = client.post("/xiaozhi/ota/", headers=headers, json={})
+    assert response.status_code == 200
+    assert response.json()["websocket"]["version"] == 2
