@@ -296,7 +296,7 @@ class RealtimeBridge:
                 # Do not send response.cancel for a listening-only wake-word event.
                 if self.tts_active:
                     await self._upstream.send(json.dumps({"type": "response.cancel"}))
-                    await self._set_tts("stop")
+                    await self._set_tts("interrupt" if self.protocol_version == 2 else "stop")
                 self.codec.reset_output_buffer()
             elif event_type == "listen" and event.get("state") == "stop":
                 logger.debug("Device listen-stop received for session %s", self.session_id)
@@ -312,7 +312,8 @@ class RealtimeBridge:
             if event_type == "input_audio_buffer.speech_started":
                 # Realtime cancels automatically; clear partial samples and stop local playback.
                 self.codec.reset_output_buffer()
-                await self._set_tts("stop")
+                if self.tts_active:
+                    await self._set_tts("interrupt" if self.protocol_version == 2 else "stop")
             elif event_type == "response.created":
                 self.codec.reset_output_buffer()
             elif event_type == "response.output_audio.delta":
