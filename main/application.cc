@@ -675,6 +675,17 @@ void Application::InitializeProtocol() {
                         }
                     }
                 });
+            } else if (strcmp(state->valuestring, "interrupt") == 0) {
+                // NOSTROMO Companion experimental protocol-v2 server-AEC path.
+                // VAD has detected near-end speech while playback is active:
+                // discard queued speaker frames immediately, then keep the
+                // realtime microphone processor running for the next turn.
+                Schedule([this]() {
+                    if (GetDeviceState() == kDeviceStateSpeaking) {
+                        audio_service_.ResetDecoder();
+                        SetDeviceState(kDeviceStateListening);
+                    }
+                });
             } else if (strcmp(state->valuestring, "sentence_start") == 0) {
                 auto text = cJSON_GetObjectItem(root, "text");
                 if (cJSON_IsString(text)) {
