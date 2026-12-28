@@ -29,6 +29,17 @@ def test_streaming_resampler_preserves_state_between_audio_chunks():
     assert packets[0]
 
 
+def test_realtime_audio_frames_keep_matching_pcm_reference():
+    codec = OpusPcmBridge(frame_duration_ms=20)
+    source = np.zeros(24000 // 50, dtype="<i2").tobytes()
+    frames = codec.realtime_pcm_to_frames(source)
+    frames.extend(codec.finish_output_frames())
+    assert len(frames) == 1
+    opus, pcm16 = frames[0]
+    assert opus
+    assert len(pcm16) == 320 * 2
+
+
 def test_output_buffer_can_be_flushed_on_interruption():
     codec = OpusPcmBridge(frame_duration_ms=20)
     # 10 ms cannot complete the device's 20 ms Opus frame.

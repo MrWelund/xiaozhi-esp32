@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 from websockets.asyncio.client import connect
 
+from .aec import TimestampedEchoSuppressor
 from .audio import OpusPcmBridge
 from .config import Settings
 from .memory import MemoryStore
@@ -87,6 +88,9 @@ class RealtimeBridge:
         self.device_id = (device_id or "").strip().upper()
         self.memory_store = memory_store
         self.codec = OpusPcmBridge(frame_duration_ms)
+        # Protocol v2 carries the speaker-frame timestamp back with microphone audio.
+        # The experimental AEC path stays disabled for v1/v3 transports.
+        self.aec = TimestampedEchoSuppressor() if protocol_version == 2 else None
         self.session_id = ""
         self.tts_active = False
         self._upstream = None
@@ -272,7 +276,10 @@ class RealtimeBridge:
                 return
             if message.get("bytes") is not None:
                 packet = parse_audio_packet(message["bytes"], self.protocol_version)
-                pcm24 = self.codec.opus_to_realtime_pcm(packet.payload)
+                pcm16 = self.codec.decode_opus_to_pcm16(packet.payload)
+                if self.aec is not None and packet.timestamp_ms:
+                    pcm16 = self.aec.process(packet.timestamp_ms, pcm16)
+                pcm24 = self.codec.pcm16_to_realtime_pcm(pcm16)
                 if pcm24 and self._upstream is not None:
                     await self._upstream.send(json.dumps({
                         "type": "input_audio_buffer.append",
@@ -311,17 +318,25 @@ class RealtimeBridge:
             elif event_type == "response.output_audio.delta":
                 await self._set_tts("start")
                 pcm24 = base64.b64decode(event.get("delta", ""))
-                for opus_packet in self.codec.realtime_pcm_to_opus(pcm24):
+                for opus_packet, reference_pcm16 in self.codec.realtime_pcm_to_frames(pcm24):
+                    timestamp_ms = None
+                    if self.aec is not None:
+                        timestamp_ms = int(asyncio.get_running_loop().time() * 1000) & 0xFFFFFFFF
+                        self.aec.remember_reference(timestamp_ms, reference_pcm16)
                     await self.device_ws.send_bytes(
-                        pack_audio_packet(opus_packet, self.protocol_version)
+                        pack_audio_packet(opus_packet, self.protocol_version, timestamp_ms)
                     )
             elif event_type == "response.done":
                 response = event.get("response") or {}
                 response_status = response.get("status", "")
                 if response_status in {"completed", "incomplete"}:
-                    for opus_packet in self.codec.finish_output_response():
+                    for opus_packet, reference_pcm16 in self.codec.finish_output_frames():
+                        timestamp_ms = None
+                        if self.aec is not None:
+                            timestamp_ms = int(asyncio.get_running_loop().time() * 1000) & 0xFFFFFFFF
+                            self.aec.remember_reference(timestamp_ms, reference_pcm16)
                         await self.device_ws.send_bytes(
-                            pack_audio_packet(opus_packet, self.protocol_version)
+                            pack_audio_packet(opus_packet, self.protocol_version, timestamp_ms)
                         )
                 else:
                     self.codec.reset_output_buffer()

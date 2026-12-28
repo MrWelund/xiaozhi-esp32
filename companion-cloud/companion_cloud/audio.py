@@ -42,19 +42,39 @@ class OpusPcmBridge:
             self.DEVICE_RATE, 1, opuslib.APPLICATION_VOIP
         )
 
-    def _encode_available_frames(self) -> list[bytes]:
-        packets: list[bytes] = []
+    def decode_opus_to_pcm16(self, packet: bytes) -> bytes:
+        try:
+            pcm = self.decoder.decode(packet, self.frame_samples, False)
+        except Exception as exc:
+            raise AudioCodecError("failed to decode device Opus frame") from exc
+        return np.frombuffer(pcm, dtype="<i2").astype(np.int16, copy=False).tobytes()
+
+    def pcm16_to_realtime_pcm(self, pcm16: bytes) -> bytes:
+        if not pcm16:
+            return b""
+        samples = np.frombuffer(pcm16, dtype="<i2")
+        try:
+            resampled = self.input_resampler.resample_chunk(
+                samples.astype(np.int16, copy=False), last=False
+            )
+        except Exception as exc:
+            raise AudioCodecError("failed to resample device PCM to Realtime rate") from exc
+        return resampled.astype("<i2", copy=False).tobytes()
+
+    def opus_to_realtime_pcm(self, packet: bytes) -> bytes:
+        return self.pcm16_to_realtime_pcm(self.decode_opus_to_pcm16(packet))
+
+    def _encode_available_frames(self) -> list[tuple[bytes, bytes]]:
+        packets: list[tuple[bytes, bytes]] = []
         while self._output_pcm.size >= self.frame_samples:
-            frame = self._output_pcm[: self.frame_samples]
+            frame = self._output_pcm[: self.frame_samples].copy()
             self._output_pcm = self._output_pcm[self.frame_samples :]
+            frame_bytes = frame.astype("<i2", copy=False).tobytes()
             try:
-                encoded = self.encoder.encode(
-                    frame.astype("<i2", copy=False).tobytes(),
-                    self.frame_samples,
-                )
+                encoded = self.encoder.encode(frame_bytes, self.frame_samples)
             except Exception as exc:
                 raise AudioCodecError("failed to encode Realtime audio as Opus") from exc
-            packets.append(encoded)
+            packets.append((encoded, frame_bytes))
         return packets
 
     def reset_output_buffer(self) -> None:
@@ -66,7 +86,7 @@ class OpusPcmBridge:
         )
         self._make_output_encoder()
 
-    def finish_output_response(self) -> list[bytes]:
+    def finish_output_frames(self) -> list[tuple[bytes, bytes]]:
         """Flush resampler delay and encode the final partial Opus frame for a completed reply."""
         try:
             tail = self.output_resampler.resample_chunk(
@@ -82,31 +102,21 @@ class OpusPcmBridge:
                 frame = np.zeros(self.frame_samples, dtype=np.int16)
                 count = min(self._output_pcm.size, self.frame_samples)
                 frame[:count] = self._output_pcm[:count]
+                frame_bytes = frame.astype("<i2", copy=False).tobytes()
                 try:
-                    packets.append(
-                        self.encoder.encode(
-                            frame.astype("<i2", copy=False).tobytes(),
-                            self.frame_samples,
-                        )
-                    )
+                    packets.append((self.encoder.encode(frame_bytes, self.frame_samples), frame_bytes))
                 except Exception as exc:
                     raise AudioCodecError("failed to encode final Realtime Opus frame") from exc
             return packets
         finally:
             self.reset_output_buffer()
 
-    def opus_to_realtime_pcm(self, packet: bytes) -> bytes:
-        try:
-            pcm = self.decoder.decode(packet, self.frame_samples, False)
-            samples = np.frombuffer(pcm, dtype="<i2")
-            resampled = self.input_resampler.resample_chunk(
-                samples.astype(np.int16, copy=False), last=False
-            )
-        except Exception as exc:
-            raise AudioCodecError("failed to decode/resample device Opus frame") from exc
-        return resampled.astype("<i2", copy=False).tobytes()
+    def finish_output_response(self) -> list[bytes]:
+        """Compatibility helper returning only the Opus payloads."""
+        return [packet for packet, _pcm16 in self.finish_output_frames()]
 
-    def realtime_pcm_to_opus(self, pcm24: bytes) -> list[bytes]:
+    def realtime_pcm_to_frames(self, pcm24: bytes) -> list[tuple[bytes, bytes]]:
+        """Convert a Realtime chunk into (Opus payload, matching 16 kHz PCM reference) frames."""
         if not pcm24:
             return []
         data = self._odd_byte + pcm24
@@ -126,3 +136,7 @@ class OpusPcmBridge:
         if samples16.size:
             self._output_pcm = np.concatenate((self._output_pcm, samples16))
         return self._encode_available_frames()
+
+    def realtime_pcm_to_opus(self, pcm24: bytes) -> list[bytes]:
+        """Compatibility helper returning only the Opus payloads."""
+        return [packet for packet, _pcm16 in self.realtime_pcm_to_frames(pcm24)]

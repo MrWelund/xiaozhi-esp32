@@ -6,8 +6,8 @@ This folder is an isolated server-side prototype. It does not alter the NOSTROMO
 
 - Device-compatible OTA configuration at `POST /xiaozhi/ota/`.
 - Device-allowlisted, Bearer-authenticated Xiaozhi-compatible WebSocket endpoint at `/xiaozhi/v1/`.
-- Protocol v1 raw-Opus packet transport (the OTA response deliberately pins version 1).
-- Opus 16 kHz mono ↔ PCM16 24 kHz mono conversion using streaming sample-rate converters.
+- Protocol v1 raw-Opus packet transport by default; protocol v2 timestamped transport is implemented for an experimental server-AEC firmware build.
+- Opus 16 kHz mono ↔ PCM16 24 kHz mono conversion using streaming sample-rate converters; protocol v2 can align server-speaker reference frames with timestamped microphone frames.
 - OpenAI Realtime speech-to-speech session with semantic VAD and Russian input transcription.
 - Persistent per-device conversation transcripts plus explicit long-term facts.
 - Realtime tools for saving a non-sensitive fact and searching saved facts.
@@ -133,8 +133,8 @@ NOSTROMO ESP32 speaker + unchanged Orb Renderer
 
 ## Important limitations of this first cut
 
-**Voice interruption is not yet hardware-verified.** Realtime semantic VAD can interrupt a reply only while microphone audio is reaching the gateway. In the current application, voice processing is disabled while speaking unless the firmware is using its realtime listening mode (which depends on AEC configuration). The NOSTROMO board is configured for simplex I2S audio. The firmware can still send an explicit `abort` when its local wake-word detector or user control interrupts playback, but natural speech-over-speech interruption must be verified against the actual build configuration and may require a separately reviewed full-duplex/AEC firmware change. The stable firmware is intentionally untouched.
+**Voice interruption is not yet hardware-verified.** The stable firmware uses simplex I2S channels and does not enable server AEC by default. A separate experimental protocol-v2 server-AEC path is now implemented: each speaker frame is timestamped, its exact 16 kHz PCM reference is retained briefly in the gateway, and matching timestamped microphone frames pass through conservative spectral echo suppression before Realtime VAD. The NOSTROMO board has separate I2S RX and TX controllers, so simultaneous capture/playback is possible; however, natural speech-over-speech interruption still requires an isolated firmware build with `CONFIG_USE_SERVER_AEC` and an acoustic test on the physical board. The stable firmware is intentionally untouched.
 
-The ESP32 protocol currently sends microphone packets without a playback-position acknowledgement. The gateway can stop future audio on an interruption event, but cannot yet tell OpenAI exactly how many milliseconds of the previous reply were physically heard. Correct conversation truncation requires playback progress reporting and a corresponding `conversation.item.truncate` event.
+The current firmware still does not report the exact playback position when an interruption occurs. The gateway can stop future audio and align echo-reference frames in protocol v2, but cannot yet tell OpenAI precisely how many milliseconds of the previous reply were physically heard. Correct Realtime conversation truncation requires playback progress reporting and a corresponding `conversation.item.truncate` event.
 
 The prototype uses one shared WebSocket token and a MAC allowlist. Before public deployment, replace these with per-device credentials, rate limits, secret rotation, structured audit logs, and a persistent device registry.
