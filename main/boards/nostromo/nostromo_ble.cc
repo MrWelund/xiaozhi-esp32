@@ -224,9 +224,15 @@ void OnGattEvent(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
             if (param->read.need_rsp) {
                 esp_gatt_rsp_t response = {};
                 response.attr_value.handle = param->read.handle;
-                static const uint8_t ready[] = "NOSTROMO READY";
-                response.attr_value.len = sizeof(ready) - 1;
-                memcpy(response.attr_value.value, ready, sizeof(ready) - 1);
+                if (param->read.handle == s_cccd_handle) {
+                    response.attr_value.len = 2;
+                    response.attr_value.value[0] = s_notify_enabled ? 1 : 0;
+                    response.attr_value.value[1] = 0;
+                } else {
+                    static const uint8_t ready[] = "NOSTROMO READY";
+                    response.attr_value.len = sizeof(ready) - 1;
+                    memcpy(response.attr_value.value, ready, sizeof(ready) - 1);
+                }
                 esp_ble_gatts_send_response(gatts_if, param->read.conn_id,
                                             param->read.trans_id, ESP_GATT_OK, &response);
             }
