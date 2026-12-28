@@ -25,6 +25,17 @@ choice
         depends on USE_EMOTE_MESSAGE_STYLE
 endchoice
 
+config NOSTROMO_BLE_GATT
+    bool "Enable NOSTROMO BLE GATT service"
+    default y
+    depends on BOARD_TYPE_NOSTROMO
+    select BT_ENABLED
+    select BT_BLUEDROID_ENABLED
+    select BT_BLE_42_FEATURES_SUPPORTED
+    help
+        Expose a small BLE GATT text channel for phone-to-device messages.
+        The service is independent from Wi-Fi provisioning.
+
 config CUSTOM_ASSETS_FILE
     depends on FLASH_CUSTOM_ASSETS
     string "Custom Assets File"
