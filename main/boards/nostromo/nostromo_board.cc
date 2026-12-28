@@ -6,6 +6,7 @@
 #include "config.h"
 #include "orb/orb_display.h"
 #include "orb/orb_level.h"
+#include "nostromo_ble.h"
 
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -106,6 +107,12 @@ public:
         InitializeSpi();
         InitializeDisplay();
         InitializeButtons();
+#ifdef CONFIG_NOSTROMO_BLE_GATT
+        const esp_err_t ble_err = NostromoBle::GetInstance().Start();
+        if (ble_err != ESP_OK) {
+            ESP_LOGE(TAG, "BLE startup failed: %s", esp_err_to_name(ble_err));
+        }
+#endif
     }
 
     virtual AudioCodec* GetAudioCodec() override {
