@@ -87,3 +87,17 @@ def test_websocket_protocol_version_rejects_unknown_value():
         assert "WEBSOCKET_PROTOCOL_VERSION" in str(exc)
     else:
         raise AssertionError("configuration should reject unsupported WebSocket protocol versions")
+
+
+def test_render_hostname_builds_secure_websocket_url(monkeypatch):
+    monkeypatch.delenv("WEBSOCKET_PUBLIC_URL", raising=False)
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "nostromo-cloud.onrender.com")
+    config = Settings.from_env()
+    assert config.websocket_public_url == "wss://nostromo-cloud.onrender.com/xiaozhi/v1/"
+
+
+def test_explicit_websocket_url_overrides_render_hostname(monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "nostromo-cloud.onrender.com")
+    monkeypatch.setenv("WEBSOCKET_PUBLIC_URL", "wss://voice.example.com/xiaozhi/v1/")
+    config = Settings.from_env()
+    assert config.websocket_public_url == "wss://voice.example.com/xiaozhi/v1/"

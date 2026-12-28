@@ -1,0 +1,9 @@
+# Local secrets and Python build/test artifacts
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]

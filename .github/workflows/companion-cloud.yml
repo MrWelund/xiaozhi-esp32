@@ -5,6 +5,7 @@ on:
     branches: [companion-cloud-poc]
     paths:
       - "companion-cloud/**"
+      - "render.yaml"
       - ".github/workflows/companion-cloud.yml"
   pull_request:
     paths:

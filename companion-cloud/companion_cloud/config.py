@@ -56,10 +56,15 @@ class Settings:
             for value in os.getenv("ALLOWED_DEVICE_IDS", "").split(",")
             if value.strip()
         )
+        websocket_public_url = os.getenv("WEBSOCKET_PUBLIC_URL", "").strip()
+        if not websocket_public_url:
+            render_hostname = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
+            if render_hostname:
+                websocket_public_url = f"wss://{render_hostname}/xiaozhi/v1/"
         return cls(
             openai_api_key=os.getenv("OPENAI_API_KEY", "").strip(),
             device_token=os.getenv("DEVICE_TOKEN", "").strip(),
-            websocket_public_url=os.getenv("WEBSOCKET_PUBLIC_URL", "").strip(),
+            websocket_public_url=websocket_public_url,
             realtime_model=os.getenv("REALTIME_MODEL", "gpt-realtime-2.1").strip(),
             realtime_voice=os.getenv("REALTIME_VOICE", "marin").strip(),
             nostromo_instructions=os.getenv(
