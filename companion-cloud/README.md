@@ -5,13 +5,13 @@ This folder is an isolated server-side prototype. It does not alter the NOSTROMO
 ## Current scope
 
 - Device-compatible OTA configuration at `POST /xiaozhi/ota/`.
-- Authenticated Xiaozhi-compatible WebSocket endpoint at `/xiaozhi/v1/`.
+- Device-allowlisted, Bearer-authenticated Xiaozhi-compatible WebSocket endpoint at `/xiaozhi/v1/`.
 - Protocol v1 raw-Opus packet transport (the OTA response deliberately pins version 1).
 - Opus 16 kHz mono ↔ PCM16 24 kHz mono conversion.
-- OpenAI Realtime speech-to-speech session, semantic VAD and server-side interruption.
-- Docker image and protocol unit tests.
+- OpenAI Realtime speech-to-speech session with semantic VAD.
+- Docker packaging and tests for packet framing, audio conversion, enrollment and OTA configuration.
 
-Not implemented yet: persistent cloud memory, tools/MCP forwarding, per-device credential provisioning, playback-position acknowledgements/truncation, deployment infrastructure, and hardware-in-the-loop verification.
+Not implemented yet: persistent cloud memory, tools/MCP forwarding, per-device token provisioning, playback-position acknowledgements/truncation, deployment infrastructure, and hardware-in-the-loop verification.
 
 ## Requirements
 
@@ -19,6 +19,7 @@ Not implemented yet: persistent cloud memory, tools/MCP forwarding, per-device c
 - A server with public HTTPS/WSS ingress (not a home PC)
 - OpenAI API key with Realtime API access
 - A long random device token
+- The NOSTROMO board's MAC address for the prototype device allowlist
 
 ## Configure
 
@@ -26,9 +27,12 @@ Copy `.env.example` to `.env` and set:
 
 - `OPENAI_API_KEY`
 - `DEVICE_TOKEN` — use a random secret of at least 32 characters
+- `ALLOWED_DEVICE_IDS` — comma-separated MAC allowlist; for this single-device prototype, enter the NOSTROMO MAC address from its boot log
 - `WEBSOCKET_PUBLIC_URL` — public WSS URL ending in `/xiaozhi/v1/`
 
-The ESP32 sends `Authorization: Bearer <DEVICE_TOKEN>`. Do not put the OpenAI key in firmware.
+The OTA endpoint will not return a WebSocket token to a device whose MAC is not allowlisted. The ESP32 uses the returned token as `Authorization: Bearer <DEVICE_TOKEN>`. Do not put the OpenAI key in firmware.
+
+The MAC allowlist is only a first enrollment guard, not cryptographic device identity. Before public production use, move to per-device credentials and a persistent device registry.
 
 ## Run locally
 
@@ -83,6 +87,8 @@ NOSTROMO ESP32 speaker + unchanged Orb Renderer
 
 ## Important limitations of this first cut
 
-The ESP32 protocol currently sends microphone packets without a playback-position acknowledgement. The gateway can stop future audio immediately on Realtime VAD interruption, but cannot yet tell OpenAI exactly how many milliseconds of the previous reply were physically heard. Correct conversation truncation needs a playback progress signal or a small, separately reviewed firmware change. The stable firmware is intentionally untouched.
+**Voice interruption is not yet hardware-verified.** Realtime semantic VAD can interrupt a reply only while microphone audio is reaching the gateway. In the current application, voice processing is disabled while speaking unless the firmware is using its realtime listening mode (which depends on AEC configuration). The NOSTROMO board is configured for simplex I2S audio. The firmware can still send an explicit `abort` when its local wake-word detector or user control interrupts playback, but natural speech-over-speech interruption must be verified against the actual build configuration and may require a separately reviewed full-duplex/AEC firmware change. The stable firmware is intentionally untouched.
 
-The OTA endpoint authenticates using one shared prototype token. Before public deployment, replace this with per-device credentials, rate limits, secret rotation, structured audit logs, and a persistent device registry.
+The ESP32 protocol currently sends microphone packets without a playback-position acknowledgement. The gateway can stop future audio on an interruption event, but cannot yet tell OpenAI exactly how many milliseconds of the previous reply were physically heard. Correct conversation truncation requires playback progress reporting and a corresponding `conversation.item.truncate` event.
+
+The prototype uses one shared WebSocket token and a MAC allowlist. Before public deployment, replace these with per-device credentials, rate limits, secret rotation, structured audit logs, and a persistent device registry.
