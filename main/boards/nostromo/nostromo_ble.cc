@@ -6,6 +6,7 @@
 
 #include "application.h"
 #include "boards/common/board.h"
+#include "display/display.h"
 
 #include <esp_bt.h>
 #include <esp_bt_main.h>
