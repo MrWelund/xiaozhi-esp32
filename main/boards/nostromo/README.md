@@ -37,3 +37,23 @@ python scripts/build.py nostromo --language ru-RU
 ```
 
 The board uses the ESP-IDF GC9A01 component already declared in the project's component manifest.
+
+
+## Experimental BLE GATT text channel
+
+The isolated `ble-gatt-prototype` branch adds a BLE GATT service named
+`NOSTROMO`. It uses a small UART-like characteristic pair:
+
+| Attribute | UUID | Properties |
+|---|---|---|
+| Service | `0xFFF0` | Primary service |
+| Phone → NOSTROMO | `0xFFF1` | Write / Write Without Response |
+| NOSTROMO → phone | `0xFFF2` | Read / Notify |
+
+For a smoke test, scan for `NOSTROMO` in nRF Connect, connect, enable
+notifications on `0xFFF2`, then write UTF-8 text such as `Привет` to
+`0xFFF1`. The device logs the received text, shows a brief display
+notification, and sends `NOSTROMO: received` on the notify characteristic.
+
+This is an unauthenticated development channel intended only for local testing.
+It is independent of Wi-Fi provisioning. Do not use it for sensitive data.
