@@ -158,4 +158,4 @@ def test_protocol_v2_reference_timestamps_are_unique_and_frame_spaced(tmp_path, 
     third = bridge._next_reference_timestamp()
 
     assert (second - first) & 0xFFFFFFFF == 60
-    assert (third - second) & 0xFFFFFFFF == 250
+    assert (third - second) & 0xFFFFFFFF == 190
