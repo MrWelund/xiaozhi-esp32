@@ -20,6 +20,57 @@ class RealtimeSessionError(RuntimeError):
     pass
 
 
+def _memory_tools() -> list[dict]:
+    return [
+        {
+            "type": "function",
+            "name": "remember_fact",
+            "description": (
+                "Save one stable, non-sensitive fact or preference for future conversations. "
+                "Use when the owner explicitly asks you to remember something, or states a durable "
+                "preference/project detail clearly worth retaining. Do not save one-off events, "
+                "temporary states, credentials, passwords, API keys, exact addresses, or sensitive "
+                "details about health, religion, politics, sexuality, or finances. Tell the owner "
+                "briefly when a memory is saved."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": ["preference", "project", "workflow", "interest", "goal", "other"],
+                    },
+                    "fact": {
+                        "type": "string",
+                        "description": "A concise standalone fact, written so it makes sense in a future conversation.",
+                    },
+                },
+                "required": ["category", "fact"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "type": "function",
+            "name": "search_memory",
+            "description": (
+                "Search the owner's saved long-term memories when a current question depends on "
+                "something discussed earlier. Search only for relevant details; do not call for every turn."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "A short search phrase describing the remembered topic.",
+                    }
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    ]
+
+
 class RealtimeBridge:
     def __init__(
         self,
@@ -77,6 +128,67 @@ class RealtimeBridge:
                         self.device_id, "assistant", transcript, event_id
                     )
 
+    def _tool_result(self, name: str, arguments: dict, call_id: str) -> dict:
+        if self.memory_store is None or not self.device_id:
+            return {"ok": False, "error": "Cloud memory is disabled for this device."}
+
+        if name == "remember_fact":
+            category = str(arguments.get("category", "")).strip().lower()
+            fact = str(arguments.get("fact", "")).strip()
+            saved = self.memory_store.remember_fact(
+                self.device_id, category, fact, f"tool:{call_id}"
+            )
+            if not saved:
+                return {
+                    "ok": False,
+                    "error": "The memory was not saved. It may be empty, too long, sensitive, or use an unsupported category.",
+                }
+            return {"ok": True, "saved": fact, "category": category}
+
+        if name == "search_memory":
+            query = str(arguments.get("query", "")).strip()[:160]
+            results = self.memory_store.search_facts(self.device_id, query, limit=8)
+            return {"ok": True, "memories": results}
+
+        return {"ok": False, "error": "Unknown memory tool."}
+
+    async def _execute_function_calls(self, event: dict) -> None:
+        response = event.get("response") or {}
+        if response.get("status") != "completed":
+            return
+
+        calls = [
+            item for item in (response.get("output") or [])
+            if isinstance(item, dict) and item.get("type") == "function_call"
+        ]
+        if not calls:
+            return
+
+        for call in calls[:4]:
+            name = call.get("name", "")
+            call_id = call.get("call_id", "")
+            try:
+                arguments = json.loads(call.get("arguments") or "{}")
+                if not isinstance(arguments, dict):
+                    raise ValueError("tool arguments must be a JSON object")
+                result = self._tool_result(name, arguments, call_id)
+            except (json.JSONDecodeError, ValueError, TypeError):
+                result = {"ok": False, "error": "Invalid function arguments."}
+
+            await self._upstream.send(json.dumps({
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "function_call_output",
+                    "call_id": call_id,
+                    "output": json.dumps(result, ensure_ascii=False, separators=(",", ":")),
+                },
+            }))
+
+        await self._upstream.send(json.dumps({
+            "type": "response.create",
+            "response": {"output_modalities": ["audio"]},
+        }))
+
     async def _send_device_json(self, message: dict) -> None:
         await self.device_ws.send_text(json.dumps(message, ensure_ascii=False, separators=(",", ":")))
 
@@ -113,32 +225,34 @@ class RealtimeBridge:
             if remembered_context:
                 instructions += "\n\n" + remembered_context
 
-        await upstream.send(json.dumps({
-            "type": "session.update",
-            "session": {
-                "type": "realtime",
-                "output_modalities": ["audio"],
-                "audio": {
-                    "input": {
-                        "format": {"type": "audio/pcm", "rate": OpusPcmBridge.REALTIME_RATE},
-                        "transcription": {
-                            "model": "gpt-transcribe",
-                            "languages": ["ru"],
-                        },
-                        "turn_detection": {
-                            "type": "semantic_vad",
-                            "interrupt_response": True,
-                            "create_response": True,
-                        },
+        session = {
+            "type": "realtime",
+            "output_modalities": ["audio"],
+            "audio": {
+                "input": {
+                    "format": {"type": "audio/pcm", "rate": OpusPcmBridge.REALTIME_RATE},
+                    "transcription": {
+                        "model": "gpt-transcribe",
+                        "languages": ["ru"],
                     },
-                    "output": {
-                        "format": {"type": "audio/pcm", "rate": OpusPcmBridge.REALTIME_RATE},
-                        "voice": self.settings.realtime_voice,
+                    "turn_detection": {
+                        "type": "semantic_vad",
+                        "interrupt_response": True,
+                        "create_response": True,
                     },
                 },
-                "instructions": instructions,
+                "output": {
+                    "format": {"type": "audio/pcm", "rate": OpusPcmBridge.REALTIME_RATE},
+                    "voice": self.settings.realtime_voice,
+                },
             },
-        }))
+            "instructions": instructions,
+        }
+        if self.memory_store is not None:
+            session["tools"] = _memory_tools()
+            session["tool_choice"] = "auto"
+
+        await upstream.send(json.dumps({"type": "session.update", "session": session}))
 
         async with asyncio.timeout(15):
             while True:
@@ -194,7 +308,6 @@ class RealtimeBridge:
                 await self._set_tts("stop")
             elif event_type == "response.created":
                 self.codec.reset_output_buffer()
-                await self._set_tts("start")
             elif event_type == "response.output_audio.delta":
                 await self._set_tts("start")
                 pcm24 = base64.b64decode(event.get("delta", ""))
@@ -213,6 +326,7 @@ class RealtimeBridge:
                 else:
                     self.codec.reset_output_buffer()
                 await self._set_tts("stop")
+                await self._execute_function_calls(event)
             elif event_type == "error":
                 error = event.get("error", {})
                 logger.error("Realtime API error: %s", error.get("message", "unknown error"))

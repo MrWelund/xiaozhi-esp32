@@ -1,3 +1,6 @@
+import asyncio
+import json
+
 from companion_cloud.config import Settings
 from companion_cloud.memory import MemoryStore
 from companion_cloud.realtime import RealtimeBridge
@@ -5,6 +8,24 @@ from companion_cloud.realtime import RealtimeBridge
 
 class DummyWebSocket:
     pass
+
+
+class DummyUpstream:
+    def __init__(self):
+        self.events = [
+            {"type": "session.created"},
+            {"type": "session.updated"},
+        ]
+        self.sent = []
+
+    async def recv(self):
+        return json.dumps(self.events.pop(0))
+
+    async def send(self, raw):
+        self.sent.append(json.loads(raw))
+
+    async def close(self):
+        return None
 
 
 def make_bridge(tmp_path):
@@ -66,3 +87,61 @@ def test_only_completed_assistant_responses_are_remembered(tmp_path):
     assert store.recent_messages("AA:BB") == [
         {"role": "assistant", "text": "Это завершённый ответ."}
     ]
+
+
+def test_realtime_session_uses_supported_audio_and_memory_tools(tmp_path, monkeypatch):
+    bridge, store = make_bridge(tmp_path)
+    store.remember_fact("AA:BB", "preference", "Prefers concise answers.", "seed")
+    upstream = DummyUpstream()
+    connect_calls = {}
+
+    async def fake_connect(url, **kwargs):
+        connect_calls["url"] = url
+        connect_calls["kwargs"] = kwargs
+        return upstream
+
+    monkeypatch.setattr("companion_cloud.realtime.connect", fake_connect)
+    result = asyncio.run(bridge._connect_realtime())
+
+    assert result is upstream
+    assert connect_calls["url"].endswith("model=gpt-realtime-2.1")
+    session_update = upstream.sent[0]
+    audio_input = session_update["session"]["audio"]["input"]
+    assert audio_input["format"] == {"type": "audio/pcm", "rate": 24000}
+    assert audio_input["transcription"] == {"model": "gpt-transcribe", "languages": ["ru"]}
+    assert audio_input["turn_detection"]["type"] == "semantic_vad"
+    assert session_update["session"]["tools"][0]["name"] == "remember_fact"
+    assert session_update["session"]["tools"][1]["name"] == "search_memory"
+    assert "Prefers concise answers." in session_update["session"]["instructions"]
+
+
+def test_function_tool_calls_save_facts_and_resume_audio_reply(tmp_path):
+    bridge, store = make_bridge(tmp_path)
+    upstream = DummyUpstream()
+    bridge._upstream = upstream
+
+    event = {
+        "response": {
+            "status": "completed",
+            "output": [
+                {
+                    "type": "function_call",
+                    "name": "remember_fact",
+                    "call_id": "call-save-1",
+                    "arguments": json.dumps({
+                        "category": "preference",
+                        "fact": "Prefers a short friendly tone.",
+                    }),
+                }
+            ],
+        }
+    }
+    asyncio.run(bridge._execute_function_calls(event))
+
+    assert store.search_facts("AA:BB", "friendly tone")[0]["fact"] == "Prefers a short friendly tone."
+    assert upstream.sent[0]["item"]["type"] == "function_call_output"
+    assert upstream.sent[0]["item"]["call_id"] == "call-save-1"
+    assert upstream.sent[1] == {
+        "type": "response.create",
+        "response": {"output_modalities": ["audio"]},
+    }
