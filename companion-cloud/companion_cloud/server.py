@@ -77,10 +77,13 @@ async def ota_configuration(request: Request):
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="OTA request body must be a JSON object")
 
+    device_token = settings.token_for_device(device_id)
+    if not device_token:
+        raise HTTPException(status_code=403, detail="No credential is configured for this device")
     response = {
         "websocket": {
             "url": settings.websocket_public_url,
-            "token": settings.device_token,
+            "token": device_token,
             "version": 1,
         },
         "server_time": {
@@ -120,13 +123,14 @@ async def device_websocket(websocket: WebSocket):
         await websocket.close(code=1013, reason="NOSTROMO CLOUD is not configured")
         return
 
-    supplied_token = _bearer_token(websocket.headers.get("authorization"))
-    if not hmac.compare_digest(supplied_token, settings.device_token):
-        await websocket.close(code=1008, reason="unauthorized")
-        return
     device_id = websocket.headers.get("device-id", "").strip().upper()
     if not settings.allows_device(device_id):
         await websocket.close(code=1008, reason="device is not registered")
+        return
+    expected_token = settings.token_for_device(device_id)
+    supplied_token = _bearer_token(websocket.headers.get("authorization"))
+    if not expected_token or not hmac.compare_digest(supplied_token, expected_token):
+        await websocket.close(code=1008, reason="unauthorized")
         return
     if not websocket.headers.get("client-id"):
         await websocket.close(code=1008, reason="missing client identity")

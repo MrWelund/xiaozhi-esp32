@@ -69,14 +69,15 @@ The admin API only returns or deletes data for a MAC address in the configured a
 Copy `.env.example` to `.env` and set:
 
 - `OPENAI_API_KEY`
-- `DEVICE_TOKEN` — use a random secret of at least 32 characters
+- `DEVICE_TOKEN` — fallback shared token for one-device prototype mode, at least 32 characters
+- `DEVICE_TOKENS_JSON` — optional JSON map of each allowed MAC address to its own unique token; when set, every allowed device must have a token in the map
 - `MEMORY_ADMIN_TOKEN` — use a different random secret of at least 32 characters
 - `ALLOWED_DEVICE_IDS` — comma-separated MAC allowlist; for this single-device prototype, enter the NOSTROMO MAC address from its boot log
 - `WEBSOCKET_PUBLIC_URL` — public WSS URL ending in `/xiaozhi/v1/`
 
-The OTA endpoint will not return a WebSocket token to a device whose MAC is not allowlisted. The ESP32 uses the returned token as `Authorization: Bearer <DEVICE_TOKEN>`. Do not put the OpenAI key or memory admin token in firmware.
+The OTA endpoint will not return a WebSocket token to a device whose MAC is not allowlisted. It returns that device's individual token when `DEVICE_TOKENS_JSON` is configured, otherwise the single-device fallback. The ESP32 uses the returned token as `Authorization: Bearer <device-token>`. Do not put the OpenAI key or memory admin token in firmware.
 
-The MAC allowlist is only a first enrollment guard, not cryptographic device identity. Before public production use, move to per-device credentials and a persistent device registry.
+The preferred mode is one unique value per MAC in `DEVICE_TOKENS_JSON`. The shared `DEVICE_TOKEN` remains only as a single-device fallback for initial prototype testing. The MAC allowlist is an enrollment guard, not cryptographic device identity. Before public production use, move to hardware-backed device identity and a persistent device registry.
 
 ## Run locally
 
