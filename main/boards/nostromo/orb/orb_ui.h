@@ -57,14 +57,16 @@ public:
 
     static const float target[5][3] = {
       {40, 135, 255},   // ожидание
-      {255, 135, 20},   // слушает
-      {255, 35, 45},    // думает
-      {40, 135, 255},   // говорит
+      {0, 220, 200},    // слушает: бирюзовый
+      {255, 140, 50},   // думает: тёплый, как точки
+      {255, 140, 50},   // говорит: тёплый
       {255, 35, 45},    // ошибка
     };
     const float k = 1.0f - expf(-dt / 0.15f);
     for (int i = 0; i < 3; i++) col[i] += (target[s][i] - col[i]) * k;
     think += ((s == ORB_THINK ? 1.0f : 0.0f) - think) * k;
+
+    calm += ((s == ORB_IDLE ? 1.0f : 0.0f) - calm) * k;
 
     float goal = 0;
     if (s == ORB_IDLE) goal = (1.0f - cosf(t * 1.5707963f)) * 0.5f;
@@ -81,6 +83,7 @@ public:
         frame[i] = lut[((y & 1) << 1) | (x & 1)][rad[i] < LUT_N ? rad[i] : LUT_N - 1];
 
     if (think > 0.01f) drawArcs(t);
+    if (calm > 0.01f) drawDots(t);
   }
 
   void drawStatusIcons(bool wifi_ok) {
@@ -122,9 +125,9 @@ private:
 
   void buildRadial() {
     static const float bayer[4] = {0.125f, 0.625f, 0.875f, 0.375f};
-    const float depth = 30.0f + 70.0f * b;
-    const float alpha = 0.65f + 0.35f * b;
-    const float glow = 1.0f - think;
+    const float depth = 20.0f + 60.0f * b;
+    const float alpha = 0.45f + 0.4f * b;
+    const float glow = (1.0f - think) * (1.0f - calm);   // в ожидании кольца нет
     for (int i = 0; i < LUT_N; i++) {
       const float r = i * 0.25f;
       float a = 0;
@@ -132,11 +135,11 @@ private:
         const float u = (R - r) / depth;
         if (u < 1) a = alpha * (1 - u) * (1 - u);
       } else {                              // слабый внешний ореол
-        a = (0.35f + 0.25f * b) * expf(-(r - R) / 4.5f);
+        a = (0.25f + 0.2f * b) * expf(-(r - R) / 3.5f);
       }
       a *= glow;
       const float d = fabsf(r - R);
-      const float line = clamp01(1.75f - d) * (glow + 0.25f * think);   // 2,5 px
+      const float line = clamp01(1.75f - d) * (glow + 0.25f * think * (1.0f - calm));   // 2,5 px
       const float white = clamp01(1.0f - d) * (0.4f + 0.5f * b) * 0.8f * glow;
       float c[3];
       for (int n = 0; n < 3; n++) {
@@ -153,24 +156,75 @@ private:
     }
   }
 
+  float random01() {                        // xorshift32
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return (seed >> 8) / 16777216.0f;
+  }
+
+  void softDisc(float cx, float cy, float rr, int R8, int G8, int B8, float alpha) {
+    const float inv = 1.0f / (rr * rr);
+    for (int y = (int)(cy - rr); y <= (int)(cy + rr) + 1; y++)
+      for (int x = (int)(cx - rr); x <= (int)(cx + rr) + 1; x++) {
+        const float dx = x - cx, dy = y - cy;
+        const float u = 1.0f - (dx * dx + dy * dy) * inv;     // размытый край
+        if (u > 0) blendPixel(x, y, R8, G8, B8, u * u * alpha);
+      }
+  }
+
+  // Ожидание: точки мягко загораются и долго угасают в зоне свечения.
+  void drawDots(float t) {
+    for (Dot &d : dots) {
+      float age = t - d.t0;
+      if (age > d.life || age < -1.0f) {
+        const bool stale = age > d.life + 1.0f || age < -1.0f;  // первый кадр или возврат в ожидание
+        const float u = random01(), a = random01() * 6.2831853f;
+        const float r = 111.0f - 60.0f * u * u;                  // гуще у края
+        d.x = 119.5f + r * cosf(a);
+        d.y = 119.5f + r * sinf(a);
+        d.size = 0.7f + 1.3f * random01();
+        d.peak = 0.75f + 0.25f * (r - 51.0f) / 60.0f;
+        d.life = 5.0f + 4.0f * random01();
+        d.t0 = stale ? t - random01() * d.life : t;
+        age = t - d.t0;
+      }
+      if (age < 0) continue;
+      float v = age / 1.0f;                                      // мягкое появление за 1 с
+      v = v * v * (3.0f - 2.0f * v);
+      if (age >= 1.0f) {
+        const float left = clamp01(1.0f - (age - 1.0f) / (d.life - 1.0f));
+        v = left * left;                                         // медленный спад
+      }
+      const float alpha = v * d.peak * calm;
+      if (alpha < 0.02f) continue;
+      softDisc(d.x, d.y, d.size * 6.0f, 255, 140, 50, alpha * 0.7f);
+      softDisc(d.x, d.y, d.size * 2.6f, 255, 222, 170, alpha);
+      softDisc(d.x, d.y, d.size * 1.5f, 255, 248, 230, alpha);   // светлое ядро
+    }
+  }
+
   void drawArcs(float t) {                  // три дуги с хвостами, оборот 2 с
     const float rot = fmodf(t * 0.5f, 1.0f);
     for (int a = 0; a < 256; a++) {
       float p = a * 3.0f / 256.0f - rot * 3.0f;
       p -= floorf(p);
-      arc[a] = p > 0.4f ? (p - 0.4f) / 0.6f : p < 0.02f ? 1.0f - p / 0.02f : 0.0f;
+      arc[a] = p > 0.25f ? (p - 0.25f) / 0.75f : p < 0.02f ? 1.0f - p / 0.02f : 0.0f;
     }
     for (int y = 0, i = 0; y < H; y++)
       for (int x = 0; x < W; x++, i++) {
         const int d4 = (int)rad[i] - (int)(R * 4);
-        if (d4 < -20 || d4 > 20) continue;
+        if (d4 < -32 || d4 > 32) continue;
         const float v = arc[ang[i]];
         if (v <= 0) continue;
-        const float cov = clamp01(1.0f + 2.5f * v - fabsf(d4 * 0.25f));
-        if (cov <= 0) continue;
+        const float d = fabsf(d4 * 0.25f);
+        const float core = clamp01(1.0f + 2.0f * v - d);            // толщина до 5 px
+        const float halo = clamp01(1.0f - d / (2.0f + 5.0f * v));   // мягкое свечение
+        const float a = fmaxf(core * sqrtf(v), halo * 0.45f * v);
+        if (a <= 0) continue;
         const float w = v > 0.9f ? (v - 0.9f) * 7.0f : 0.0f;
         blendPixel(x, y, (int)(col[0] + (255 - col[0]) * w), (int)(col[1] + (255 - col[1]) * w),
-                   (int)(col[2] + (255 - col[2]) * w), cov * v * think);
+                   (int)(col[2] + (255 - col[2]) * w), a * think);
       }
   }
 
@@ -218,6 +272,10 @@ private:
     }
   }
 
+  struct Dot { float x, y, size, peak, life, t0 = -100.0f; };
+  Dot       dots[70] = {};
+  uint32_t  seed = 0x6E6F7374;
+  float     calm = 1;
   uint16_t *rad = nullptr;
   uint8_t  *ang = nullptr;
   uint16_t  lut[4][LUT_N];

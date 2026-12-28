@@ -161,7 +161,10 @@ void Flush(orb_renderer_t* self) {
         const uint16_t* src = self->ui->frame + y * OrbUI::W;
         uint16_t* dst = self->dma[n];
         for (int i = 0; i < OrbUI::W * STRIP_ROWS; ++i) {
-            dst[i] = __builtin_bswap16(src[i]);
+            // Панель показывает каналы в порядке BGR: меняем R и B местами.
+            const uint16_t c = src[i];
+            const uint16_t bgr = static_cast<uint16_t>((c >> 11) | (c & 0x07E0) | (c << 11));
+            dst[i] = __builtin_bswap16(bgr);
         }
         if (in_flight && !WaitStrip(self)) return;
         const esp_err_t err = esp_lcd_panel_draw_bitmap(self->panel, 0, y, OrbUI::W,
