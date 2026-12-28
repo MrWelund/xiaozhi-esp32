@@ -7,6 +7,7 @@ on:
     branches:
       - main
       - ci/* # for ci test
+      - ble-gatt-prototype # isolated NOSTROMO BLE prototype
   pull_request:
     branches:
       - main
