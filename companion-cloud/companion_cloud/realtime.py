@@ -7,7 +7,6 @@ import logging
 from urllib.parse import quote
 
 from websockets.asyncio.client import connect
-from websockets.exceptions import ConnectionClosed
 
 from .audio import OpusPcmBridge
 from .config import Settings
@@ -60,11 +59,11 @@ class RealtimeBridge:
             await upstream.close()
             raise RealtimeSessionError(f"Realtime did not create a session: {first.get('type')}")
 
+        # The model is selected in the WebSocket URL and is immutable in session.update.
         await upstream.send(json.dumps({
             "type": "session.update",
             "session": {
                 "type": "realtime",
-                "model": self.settings.realtime_model,
                 "output_modalities": ["audio"],
                 "audio": {
                     "input": {
@@ -116,11 +115,10 @@ class RealtimeBridge:
             event = parse_json_message(raw_text)
             event_type = event.get("type")
             if event_type == "abort":
-                # The device may have detected a wake word while the model was speaking.
+                # The device may have detected a wake word or an explicit user abort.
                 await self._upstream.send(json.dumps({"type": "response.cancel"}))
                 await self._set_tts("stop")
             elif event_type == "listen" and event.get("state") == "stop":
-                # Server VAD owns turn boundaries; the input stream may continue after this event.
                 logger.debug("Device listen-stop received for session %s", self.session_id)
             elif event_type == "mcp":
                 logger.info("MCP request received but tool forwarding is not in this prototype")
@@ -131,7 +129,7 @@ class RealtimeBridge:
             event_type = event.get("type")
 
             if event_type == "input_audio_buffer.speech_started":
-                # Stop local playback immediately; Realtime VAD cancels the active response.
+                # VAD cancels the active response; stop queued future playback without waiting.
                 await self._set_tts("stop")
             elif event_type == "response.created":
                 await self._set_tts("start")

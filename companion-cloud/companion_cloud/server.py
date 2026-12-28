@@ -46,11 +46,14 @@ async def health() -> dict:
 @app.post("/xiaozhi/ota/")
 async def ota_configuration(request: Request):
     settings = _settings()
-    # Keep the prototype single-device but require the firmware's standard identity headers.
+    # Never disclose the shared prototype token to an unregistered device.
     device_id = request.headers.get("Device-Id", "").strip()
     client_id = request.headers.get("Client-Id", "").strip()
     if not device_id or not client_id:
         raise HTTPException(status_code=400, detail="Device-Id and Client-Id headers are required")
+    if not settings.allows_device(device_id):
+        raise HTTPException(status_code=403, detail="This device is not registered")
+
     try:
         body = await request.json()
     except Exception as exc:
@@ -86,8 +89,11 @@ async def device_websocket(websocket: WebSocket):
     if not hmac.compare_digest(supplied_token, settings.device_token):
         await websocket.close(code=1008, reason="unauthorized")
         return
-    if not websocket.headers.get("device-id") or not websocket.headers.get("client-id"):
-        await websocket.close(code=1008, reason="missing device identity")
+    if not settings.allows_device(websocket.headers.get("device-id")):
+        await websocket.close(code=1008, reason="device is not registered")
+        return
+    if not websocket.headers.get("client-id"):
+        await websocket.close(code=1008, reason="missing client identity")
         return
 
     await websocket.accept()
