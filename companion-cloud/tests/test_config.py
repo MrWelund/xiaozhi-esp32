@@ -59,3 +59,31 @@ def test_env_parser_loads_json_device_token_map(monkeypatch):
     config = Settings.from_env()
     config.validate()
     assert config.token_for_device("AA:BB") == "K" * 48
+
+
+def test_websocket_protocol_version_defaults_to_stable_v1(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "api-key")
+    monkeypatch.setenv("DEVICE_TOKEN", "S" * 48)
+    monkeypatch.setenv("ALLOWED_DEVICE_IDS", "AA:BB")
+    monkeypatch.setenv("WEBSOCKET_PUBLIC_URL", "wss://cloud.example/xiaozhi/v1/")
+    monkeypatch.delenv("WEBSOCKET_PROTOCOL_VERSION", raising=False)
+    assert Settings.from_env().websocket_protocol_version == 1
+
+
+def test_websocket_protocol_version_rejects_unknown_value():
+    config = Settings(
+        openai_api_key="api-key",
+        device_token="S" * 48,
+        websocket_public_url="wss://cloud.example/xiaozhi/v1/",
+        realtime_model="gpt-realtime-2.1",
+        realtime_voice="marin",
+        nostromo_instructions="You are NOSTROMO.",
+        allowed_device_ids=frozenset({"AA:BB"}),
+        websocket_protocol_version=4,
+    )
+    try:
+        config.validate()
+    except RuntimeError as exc:
+        assert "WEBSOCKET_PROTOCOL_VERSION" in str(exc)
+    else:
+        raise AssertionError("configuration should reject unsupported WebSocket protocol versions")

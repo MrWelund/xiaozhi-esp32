@@ -6,7 +6,7 @@ This folder is an isolated server-side prototype. It does not alter the NOSTROMO
 
 - Device-compatible OTA configuration at `POST /xiaozhi/ota/`.
 - Device-allowlisted, Bearer-authenticated Xiaozhi-compatible WebSocket endpoint at `/xiaozhi/v1/`.
-- Protocol v1 raw-Opus packet transport by default; protocol v2 timestamped transport is implemented for an experimental server-AEC firmware build.
+- Protocol v1 raw-Opus transport by default; protocol v2 timestamped transport can be enabled explicitly for an experimental server-AEC firmware build.
 - Opus 16 kHz mono ↔ PCM16 24 kHz mono conversion using streaming sample-rate converters; protocol v2 can align server-speaker reference frames with timestamped microphone frames.
 - OpenAI Realtime speech-to-speech session with semantic VAD and Russian input transcription.
 - Persistent per-device conversation transcripts plus explicit long-term facts.
@@ -74,6 +74,7 @@ Copy `.env.example` to `.env` and set:
 - `MEMORY_ADMIN_TOKEN` — use a different random secret of at least 32 characters
 - `ALLOWED_DEVICE_IDS` — comma-separated MAC allowlist; for this single-device prototype, enter the NOSTROMO MAC address from its boot log
 - `WEBSOCKET_PUBLIC_URL` — public WSS URL ending in `/xiaozhi/v1/`
+- `WEBSOCKET_PROTOCOL_VERSION=1` — keep 1 for the stable firmware; use 2 only after installing the separate AEC-enabled experimental firmware
 
 The OTA endpoint will not return a WebSocket token to a device whose MAC is not allowlisted. It returns that device's individual token when `DEVICE_TOKENS_JSON` is configured, otherwise the single-device fallback. The ESP32 uses the returned token as `Authorization: Bearer <device-token>`. Do not put the OpenAI key or memory admin token in firmware.
 
@@ -108,7 +109,7 @@ The app listens on HTTP port 8000. Put it behind a TLS reverse proxy or a manage
 3. Only then let the device fetch its WebSocket URL from this service.
 4. Keep the existing stable firmware image available for rollback.
 
-No OTA URL has been changed on the physical device by this repository change.
+No OTA URL or protocol version has been changed on the physical device by this repository change.
 
 ## Architecture
 

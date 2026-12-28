@@ -47,6 +47,7 @@ class Settings:
     memory_db_path: str = "/data/nostromo_memory.sqlite3"
     memory_admin_token: str = ""
     device_tokens: dict[str, str] = field(default_factory=dict)
+    websocket_protocol_version: int = 1
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -72,6 +73,7 @@ class Settings:
             ).strip(),
             memory_admin_token=os.getenv("MEMORY_ADMIN_TOKEN", "").strip(),
             device_tokens=_device_tokens_from_env(),
+            websocket_protocol_version=int(os.getenv("WEBSOCKET_PROTOCOL_VERSION", "1").strip()),
         )
 
     def allows_device(self, device_id: str | None) -> bool:
@@ -99,6 +101,8 @@ class Settings:
                 raise RuntimeError("Every per-device token in DEVICE_TOKENS_JSON must contain at least 32 characters")
         elif len(self.device_token) < 32:
             raise RuntimeError("DEVICE_TOKEN must contain at least 32 characters")
+        if self.websocket_protocol_version not in {1, 2, 3}:
+            raise RuntimeError("WEBSOCKET_PROTOCOL_VERSION must be 1, 2, or 3")
         if self.memory_enabled and not self.memory_db_path:
             raise RuntimeError("MEMORY_DB_PATH must be set when cloud memory is enabled")
         parsed = urlparse(self.websocket_public_url)

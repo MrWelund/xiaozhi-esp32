@@ -84,7 +84,7 @@ async def ota_configuration(request: Request):
         "websocket": {
             "url": settings.websocket_public_url,
             "token": device_token,
-            "version": 1,
+            "version": settings.websocket_protocol_version,
         },
         "server_time": {
             "timestamp": int(time.time() * 1000),
