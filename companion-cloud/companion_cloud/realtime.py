@@ -231,56 +231,65 @@ class RealtimeBridge:
             ping_interval=20,
             max_size=16 * 1024 * 1024,
         )
-        first = json.loads(await asyncio.wait_for(upstream.recv(), timeout=15))
-        if first.get("type") != "session.created":
-            await upstream.close()
-            raise RealtimeSessionError(f"Realtime did not create a session: {first.get('type')}")
+        try:
+            first = json.loads(await asyncio.wait_for(upstream.recv(), timeout=15))
+            if first.get("type") != "session.created":
+                raise RealtimeSessionError(
+                    f"Realtime did not create a session: {first.get('type')}"
+                )
 
-        instructions = self.settings.nostromo_instructions
-        if self.memory_store is not None:
-            remembered_context = self.memory_store.build_context(self.device_id)
-            if remembered_context:
-                instructions += "\n\n" + remembered_context
+            instructions = self.settings.nostromo_instructions
+            if self.memory_store is not None:
+                remembered_context = self.memory_store.build_context(self.device_id)
+                if remembered_context:
+                    instructions += "\n\n" + remembered_context
 
-        session = {
-            "type": "realtime",
-            "output_modalities": ["audio"],
-            "audio": {
-                "input": {
-                    "format": {"type": "audio/pcm", "rate": OpusPcmBridge.REALTIME_RATE},
-                    "transcription": {
-                        "model": "gpt-transcribe",
-                        "languages": ["ru"],
+            session = {
+                "type": "realtime",
+                "output_modalities": ["audio"],
+                "audio": {
+                    "input": {
+                        "format": {"type": "audio/pcm", "rate": OpusPcmBridge.REALTIME_RATE},
+                        "transcription": {
+                            "model": "gpt-transcribe",
+                            "languages": ["ru"],
+                        },
+                        "turn_detection": {
+                            "type": "semantic_vad",
+                            "interrupt_response": True,
+                            "create_response": True,
+                        },
                     },
-                    "turn_detection": {
-                        "type": "semantic_vad",
-                        "interrupt_response": True,
-                        "create_response": True,
+                    "output": {
+                        "format": {"type": "audio/pcm", "rate": OpusPcmBridge.REALTIME_RATE},
+                        "voice": self.settings.realtime_voice,
                     },
                 },
-                "output": {
-                    "format": {"type": "audio/pcm", "rate": OpusPcmBridge.REALTIME_RATE},
-                    "voice": self.settings.realtime_voice,
-                },
-            },
-            "instructions": instructions,
-        }
-        if self.memory_store is not None:
-            session["tools"] = _memory_tools()
-            session["tool_choice"] = "auto"
+                "instructions": instructions,
+            }
+            if self.memory_store is not None:
+                session["tools"] = _memory_tools()
+                session["tool_choice"] = "auto"
 
-        await upstream.send(json.dumps({"type": "session.update", "session": session}))
+            await upstream.send(json.dumps({"type": "session.update", "session": session}))
 
-        async with asyncio.timeout(15):
-            while True:
-                event = json.loads(await upstream.recv())
-                if event.get("type") == "session.updated":
-                    break
-                if event.get("type") == "error":
-                    await upstream.close()
-                    detail = event.get("error", {}).get("message", "unknown configuration error")
-                    raise RealtimeSessionError(detail)
-        return upstream
+            async with asyncio.timeout(15):
+                while True:
+                    event = json.loads(await upstream.recv())
+                    if event.get("type") == "session.updated":
+                        break
+                    if event.get("type") == "error":
+                        detail = event.get("error", {}).get(
+                            "message", "unknown configuration error"
+                        )
+                        raise RealtimeSessionError(detail)
+            return upstream
+        except BaseException:
+            try:
+                await upstream.close()
+            except Exception:
+                logger.exception("Failed to close Realtime socket after session setup failure")
+            raise
 
     async def _device_to_realtime(self) -> None:
         while True:
@@ -364,19 +373,40 @@ class RealtimeBridge:
 
     async def run(self) -> None:
         self._upstream = await self._connect_realtime()
+        tasks: set[asyncio.Task] = set()
         try:
             tasks = {
                 asyncio.create_task(self._device_to_realtime(), name="device-audio-reader"),
                 asyncio.create_task(self._realtime_to_device(), name="realtime-audio-reader"),
             }
-            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            done, _pending = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
             for task in done:
                 exception = task.exception()
-                if exception:
+                if exception is not None:
                     raise exception
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
         finally:
-            await self._set_tts("stop")
-            await self._upstream.close()
+            # A device disconnect or an upstream failure must stop both directions.
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+            if self.tts_active:
+                try:
+                    await self._set_tts("stop")
+                except Exception:
+                    logger.debug("Could not send final TTS stop to disconnected device", exc_info=True)
+
+            if self.aec is not None:
+                self.aec.clear()
+
+            if self._upstream is not None:
+                try:
+                    await self._upstream.close()
+                except Exception:
+                    logger.warning("Failed to close Realtime socket cleanly", exc_info=True)
+                finally:
+                    self._upstream = None
