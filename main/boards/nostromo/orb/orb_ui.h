@@ -122,8 +122,8 @@ private:
 
   void buildRadial() {
     static const float bayer[4] = {0.125f, 0.625f, 0.875f, 0.375f};
-    const float depth = 10.0f + 30.0f * b;
-    const float alpha = 0.45f + 0.4f * b;
+    const float depth = 30.0f + 70.0f * b;
+    const float alpha = 0.65f + 0.35f * b;
     const float glow = 1.0f - think;
     for (int i = 0; i < LUT_N; i++) {
       const float r = i * 0.25f;
@@ -132,7 +132,7 @@ private:
         const float u = (R - r) / depth;
         if (u < 1) a = alpha * (1 - u) * (1 - u);
       } else {                              // слабый внешний ореол
-        a = (0.25f + 0.2f * b) * expf(-(r - R) / 3.5f);
+        a = (0.35f + 0.25f * b) * expf(-(r - R) / 4.5f);
       }
       a *= glow;
       const float d = fabsf(r - R);
