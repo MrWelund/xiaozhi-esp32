@@ -85,3 +85,10 @@ CONFIG_LV_BUILD_DEMOS=n
 CONFIG_FATFS_API_ENCODING_UTF_8=y
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
+
+
+# EXPERIMENTAL NOSTROMO Companion firmware only.
+# Keep the AFE microphone path active during speaker playback and return
+# playback timestamps in BinaryProtocol v2 for server-side echo suppression.
+CONFIG_USE_AUDIO_PROCESSOR=y
+CONFIG_USE_SERVER_AEC=y
