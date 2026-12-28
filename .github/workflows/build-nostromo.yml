@@ -8,9 +8,11 @@ on:
       - nostromo-custom
       - nostromo-halo-engine
       - orb-renderer-v2
+      - ble-gatt-prototype
     paths:
       - 'main/boards/nostromo/**'
       - 'main/CMakeLists.txt'
+      - 'main/Kconfig.projbuild'
       - 'main/Kconfig.projbuild'
       - '.github/workflows/build-nostromo.yml'
 
