@@ -23,6 +23,7 @@ class Settings:
     allowed_device_ids: frozenset[str]
     memory_enabled: bool = True
     memory_db_path: str = "/data/nostromo_memory.sqlite3"
+    memory_admin_token: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -46,6 +47,7 @@ class Settings:
             memory_db_path=os.getenv(
                 "MEMORY_DB_PATH", "/data/nostromo_memory.sqlite3"
             ).strip(),
+            memory_admin_token=os.getenv("MEMORY_ADMIN_TOKEN", "").strip(),
         )
 
     def allows_device(self, device_id: str | None) -> bool:

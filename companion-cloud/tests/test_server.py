@@ -7,6 +7,7 @@ from companion_cloud.config import Settings
 
 
 TOKEN = "T" * 48
+ADMIN_TOKEN = "A" * 48
 ALLOWED_MAC = "AA:BB:CC:DD:EE:FF"
 
 
@@ -19,6 +20,7 @@ def settings():
         realtime_voice="marin",
         nostromo_instructions="You are NOSTROMO.",
         allowed_device_ids=frozenset({ALLOWED_MAC}),
+        memory_admin_token=ADMIN_TOKEN,
     )
 
 
@@ -51,3 +53,39 @@ def test_ota_returns_compatible_websocket_config_only_to_allowlisted_device(monk
     }
     assert body["server_time"]["timezone_offset"] == 0
     assert "firmware" not in body
+
+
+def test_memory_delete_requires_admin_token_and_registered_device(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        server,
+        "_settings",
+        lambda: Settings(
+            openai_api_key="test-openai-key",
+            device_token=TOKEN,
+            websocket_public_url="wss://cloud.example/xiaozhi/v1/",
+            realtime_model="gpt-realtime-2.1",
+            realtime_voice="marin",
+            nostromo_instructions="You are NOSTROMO.",
+            allowed_device_ids=frozenset({ALLOWED_MAC}),
+            memory_db_path=str(tmp_path / "memory.sqlite3"),
+            memory_admin_token=ADMIN_TOKEN,
+        ),
+    )
+    from companion_cloud.memory import MemoryStore
+
+    store = MemoryStore(str(tmp_path / "memory.sqlite3"))
+    store.store_message(ALLOWED_MAC, "user", "Удалить эту запись", "test-event")
+
+    with TestClient(server.app) as client:
+        denied = client.delete(
+            "/admin/memory",
+            headers={"Authorization": f"Bearer {TOKEN}", "Device-Id": ALLOWED_MAC},
+        )
+        accepted = client.delete(
+            "/admin/memory",
+            headers={"Authorization": f"Bearer {ADMIN_TOKEN}", "Device-Id": ALLOWED_MAC},
+        )
+
+    assert denied.status_code == 401
+    assert accepted.status_code == 200
+    assert accepted.json()["deleted_messages"] == 1

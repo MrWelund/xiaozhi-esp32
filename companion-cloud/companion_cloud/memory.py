@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import os
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterable
+from typing import Iterator
 
 
 class MemoryStore:
@@ -27,8 +27,20 @@ class MemoryStore:
         connection.execute("PRAGMA busy_timeout = 10000")
         return connection
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute(
                 """
@@ -64,7 +76,7 @@ class MemoryStore:
             return False
 
         normalized_text = normalized_text[: self.MAX_MESSAGE_CHARS]
-        with self._connect() as connection:
+        with self._connection() as connection:
             cursor = connection.execute(
                 """
                 INSERT OR IGNORE INTO conversation_memory
@@ -82,7 +94,7 @@ class MemoryStore:
         if not normalized_device:
             return []
         bounded_limit = max(1, min(int(limit), 30))
-        with self._connect() as connection:
+        with self._connection() as connection:
             rows = connection.execute(
                 """
                 SELECT role, text
@@ -121,7 +133,7 @@ class MemoryStore:
         normalized_device = (device_id or "").strip().upper()
         if not normalized_device:
             return 0
-        with self._connect() as connection:
+        with self._connection() as connection:
             cursor = connection.execute(
                 "DELETE FROM conversation_memory WHERE device_id = ?",
                 (normalized_device,),
@@ -134,7 +146,7 @@ class MemoryStore:
         normalized_device = (device_id or "").strip().upper()
         if not normalized_device:
             return 0
-        with self._connect() as connection:
+        with self._connection() as connection:
             row = connection.execute(
                 "SELECT COUNT(*) AS count FROM conversation_memory WHERE device_id = ?",
                 (normalized_device,),

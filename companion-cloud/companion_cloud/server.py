@@ -47,7 +47,6 @@ async def health() -> dict:
 @app.post("/xiaozhi/ota/")
 async def ota_configuration(request: Request):
     settings = _settings()
-    # Never disclose the shared prototype token to an unregistered device.
     device_id = request.headers.get("Device-Id", "").strip()
     client_id = request.headers.get("Client-Id", "").strip()
     if not device_id or not client_id:
@@ -74,6 +73,26 @@ async def ota_configuration(request: Request):
         },
     }
     return JSONResponse(response)
+
+
+@app.delete("/admin/memory")
+async def forget_device_memory(request: Request):
+    settings = _settings()
+    if not settings.memory_enabled:
+        raise HTTPException(status_code=409, detail="Cloud memory is disabled")
+    if len(settings.memory_admin_token) < 32:
+        raise HTTPException(status_code=503, detail="MEMORY_ADMIN_TOKEN is not configured")
+
+    supplied_token = _bearer_token(request.headers.get("authorization"))
+    if not hmac.compare_digest(supplied_token, settings.memory_admin_token):
+        raise HTTPException(status_code=401, detail="unauthorized")
+
+    device_id = request.headers.get("Device-Id", "").strip().upper()
+    if not settings.allows_device(device_id):
+        raise HTTPException(status_code=403, detail="This device is not registered")
+
+    deleted = MemoryStore(settings.memory_db_path).forget_device(device_id)
+    return {"device_id": device_id, "deleted_messages": deleted}
 
 
 @app.websocket("/xiaozhi/v1/")
