@@ -20,7 +20,7 @@ load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("nostromo.server")
 
-app = FastAPI(title="NOSTROMO CLOUD", version="0.2.0")
+app = FastAPI(title="NOSTROMO CLOUD", version="0.3.0")
 
 
 def _settings() -> Settings:
@@ -37,6 +37,22 @@ def _bearer_token(header: str | None) -> str:
         return ""
     scheme, _, value = header.partition(" ")
     return value.strip() if scheme.lower() == "bearer" else ""
+
+
+def _require_memory_admin(request: Request, settings: Settings) -> str:
+    if not settings.memory_enabled:
+        raise HTTPException(status_code=409, detail="Cloud memory is disabled")
+    if len(settings.memory_admin_token) < 32:
+        raise HTTPException(status_code=503, detail="MEMORY_ADMIN_TOKEN is not configured")
+
+    supplied_token = _bearer_token(request.headers.get("authorization"))
+    if not hmac.compare_digest(supplied_token, settings.memory_admin_token):
+        raise HTTPException(status_code=401, detail="unauthorized")
+
+    device_id = request.headers.get("Device-Id", "").strip().upper()
+    if not settings.allows_device(device_id):
+        raise HTTPException(status_code=403, detail="This device is not registered")
+    return device_id
 
 
 @app.get("/health")
@@ -75,24 +91,24 @@ async def ota_configuration(request: Request):
     return JSONResponse(response)
 
 
+@app.get("/admin/memory")
+async def read_device_memory(request: Request):
+    settings = _settings()
+    device_id = _require_memory_admin(request, settings)
+    store = MemoryStore(settings.memory_db_path)
+    return {
+        "device_id": device_id,
+        "facts": store.recent_facts(device_id, limit=30),
+        "recent_conversations": store.recent_messages(device_id, limit=30),
+    }
+
+
 @app.delete("/admin/memory")
 async def forget_device_memory(request: Request):
     settings = _settings()
-    if not settings.memory_enabled:
-        raise HTTPException(status_code=409, detail="Cloud memory is disabled")
-    if len(settings.memory_admin_token) < 32:
-        raise HTTPException(status_code=503, detail="MEMORY_ADMIN_TOKEN is not configured")
-
-    supplied_token = _bearer_token(request.headers.get("authorization"))
-    if not hmac.compare_digest(supplied_token, settings.memory_admin_token):
-        raise HTTPException(status_code=401, detail="unauthorized")
-
-    device_id = request.headers.get("Device-Id", "").strip().upper()
-    if not settings.allows_device(device_id):
-        raise HTTPException(status_code=403, detail="This device is not registered")
-
+    device_id = _require_memory_admin(request, settings)
     deleted = MemoryStore(settings.memory_db_path).forget_device(device_id)
-    return {"device_id": device_id, "deleted_messages": deleted}
+    return {"device_id": device_id, "deleted_records": deleted}
 
 
 @app.websocket("/xiaozhi/v1/")

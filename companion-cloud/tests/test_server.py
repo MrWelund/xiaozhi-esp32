@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from companion_cloud import server
 from companion_cloud.config import Settings
+from companion_cloud.memory import MemoryStore
 
 
 TOKEN = "T" * 48
@@ -55,7 +56,7 @@ def test_ota_returns_compatible_websocket_config_only_to_allowlisted_device(monk
     assert "firmware" not in body
 
 
-def test_memory_delete_requires_admin_token_and_registered_device(monkeypatch, tmp_path):
+def test_memory_admin_can_read_and_delete_only_registered_device(monkeypatch, tmp_path):
     monkeypatch.setattr(
         server,
         "_settings",
@@ -71,21 +72,27 @@ def test_memory_delete_requires_admin_token_and_registered_device(monkeypatch, t
             memory_admin_token=ADMIN_TOKEN,
         ),
     )
-    from companion_cloud.memory import MemoryStore
-
     store = MemoryStore(str(tmp_path / "memory.sqlite3"))
     store.store_message(ALLOWED_MAC, "user", "Удалить эту запись", "test-event")
+    store.remember_fact(ALLOWED_MAC, "preference", "Любит краткие ответы", "fact-event")
 
     with TestClient(server.app) as client:
-        denied = client.delete(
+        denied = client.get(
             "/admin/memory",
             headers={"Authorization": f"Bearer {TOKEN}", "Device-Id": ALLOWED_MAC},
         )
-        accepted = client.delete(
+        read = client.get(
+            "/admin/memory",
+            headers={"Authorization": f"Bearer {ADMIN_TOKEN}", "Device-Id": ALLOWED_MAC},
+        )
+        deleted = client.delete(
             "/admin/memory",
             headers={"Authorization": f"Bearer {ADMIN_TOKEN}", "Device-Id": ALLOWED_MAC},
         )
 
     assert denied.status_code == 401
-    assert accepted.status_code == 200
-    assert accepted.json()["deleted_messages"] == 1
+    assert read.status_code == 200
+    assert read.json()["facts"][0]["fact"] == "Любит краткие ответы"
+    assert read.json()["recent_conversations"][0]["text"] == "Удалить эту запись"
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted_records"] == 2
