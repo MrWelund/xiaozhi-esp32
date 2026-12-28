@@ -13,9 +13,9 @@ namespace {
 
 constexpr char TAG[] = "NOSTROMO_BLE";
 constexpr uint16_t kAppId = 0x55;
-constexpr uint16_t kServiceUuid = 0x0001;
-constexpr uint16_t kRxUuid = 0x0002;
-constexpr uint16_t kTxUuid = 0x0003;
+constexpr uint16_t kServiceUuid = 0xFFF0;
+constexpr uint16_t kRxUuid = 0xFFF1;
+constexpr uint16_t kTxUuid = 0xFFF2;
 constexpr uint16_t kCccdUuid = ESP_GATT_UUID_CHAR_CLIENT_CONFIG;
 constexpr uint16_t kMaxMessageLength = 180;
 
@@ -101,7 +101,8 @@ void OnGattEvent(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
             esp_attr_value_t value = {};
             value.attr_max_len = kMaxMessageLength;
             value.attr_len = 0;
-            value.attr_value = nullptr;
+            static uint8_t rx_storage[kMaxMessageLength] = {};
+            value.attr_value = rx_storage;
             esp_err_t err = esp_ble_gatts_add_char(
                 s_service_handle, &uuid,
                 ESP_GATT_PERM_WRITE,
@@ -143,10 +144,15 @@ void OnGattEvent(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
                 esp_bt_uuid_t cccd = {};
                 cccd.len = ESP_UUID_LEN_16;
                 cccd.uuid.uuid16 = kCccdUuid;
+                static uint8_t cccd_value[2] = {0, 0};
+                esp_attr_value_t descriptor_value = {};
+                descriptor_value.attr_max_len = sizeof(cccd_value);
+                descriptor_value.attr_len = sizeof(cccd_value);
+                descriptor_value.attr_value = cccd_value;
                 esp_err_t err = esp_ble_gatts_add_char_descr(
                     s_service_handle, &cccd,
                     ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE,
-                    nullptr, nullptr);
+                    &descriptor_value, nullptr);
                 if (err != ESP_OK) {
                     ESP_LOGE(TAG, "Add CCCD failed: %s", esp_err_to_name(err));
                 }
