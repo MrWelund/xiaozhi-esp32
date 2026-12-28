@@ -145,3 +145,17 @@ def test_function_tool_calls_save_facts_and_resume_audio_reply(tmp_path):
         "type": "response.create",
         "response": {"output_modalities": ["audio"]},
     }
+
+
+def test_protocol_v2_reference_timestamps_are_unique_and_frame_spaced(tmp_path, monkeypatch):
+    bridge, _store = make_bridge(tmp_path)
+    bridge.protocol_version = 2
+    times = iter([100.000, 100.000, 100.250])
+    monkeypatch.setattr("companion_cloud.realtime.time.monotonic", lambda: next(times))
+
+    first = bridge._next_reference_timestamp()
+    second = bridge._next_reference_timestamp()
+    third = bridge._next_reference_timestamp()
+
+    assert (second - first) & 0xFFFFFFFF == 60
+    assert (third - second) & 0xFFFFFFFF == 250

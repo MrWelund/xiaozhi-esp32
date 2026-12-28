@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import logging
+import time
 from urllib.parse import quote
 
 from websockets.asyncio.client import connect
@@ -94,6 +95,7 @@ class RealtimeBridge:
         self.session_id = ""
         self.tts_active = False
         self._upstream = None
+        self._last_reference_timestamp: int | None = None
         self._pending_assistant_transcripts: dict[str, dict[str, tuple[str, str]]] = {}
 
     def _remember_server_event(self, event: dict) -> None:
@@ -192,6 +194,17 @@ class RealtimeBridge:
             "type": "response.create",
             "response": {"output_modalities": ["audio"]},
         }))
+
+    def _next_reference_timestamp(self) -> int:
+        """Generate unique, frame-spaced monotonic timestamps for BinaryProtocol v2."""
+        now = int(time.monotonic() * 1000) & 0xFFFFFFFF
+        previous = self._last_reference_timestamp
+        if previous is not None:
+            elapsed = TimestampedEchoSuppressor._timestamp_distance(now, previous)
+            if elapsed < self.codec.frame_duration_ms:
+                now = (previous + self.codec.frame_duration_ms) & 0xFFFFFFFF
+        self._last_reference_timestamp = now
+        return now
 
     async def _send_device_json(self, message: dict) -> None:
         await self.device_ws.send_text(json.dumps(message, ensure_ascii=False, separators=(",", ":")))
@@ -322,7 +335,7 @@ class RealtimeBridge:
                 for opus_packet, reference_pcm16 in self.codec.realtime_pcm_to_frames(pcm24):
                     timestamp_ms = None
                     if self.aec is not None:
-                        timestamp_ms = int(asyncio.get_running_loop().time() * 1000) & 0xFFFFFFFF
+                        timestamp_ms = self._next_reference_timestamp()
                         self.aec.remember_reference(timestamp_ms, reference_pcm16)
                     await self.device_ws.send_bytes(
                         pack_audio_packet(opus_packet, self.protocol_version, timestamp_ms)
