@@ -263,12 +263,7 @@ esp_err_t NostromoBle::Start() {
         return ESP_OK;
     }
 
-    esp_err_t err = esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGE(TAG, "Release Classic BT memory failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
+    esp_err_t err = ESP_OK;
     esp_bt_controller_config_t controller_config = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     err = esp_bt_controller_init(&controller_config);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
