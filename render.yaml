@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: nostromo-cloud
+    runtime: docker
+    plan: 0.5c-512mb
+    region: frankfurt
+    dockerfilePath: ./companion-cloud/Dockerfile
+    dockerContext: ./companion-cloud
+    healthCheckPath: /health
+    autoDeployTrigger: 'off'
+    numInstances: 1
+    disk:
+      name: nostromo-memory
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ALLOWED_DEVICE_IDS
+        sync: false
+      - key: DEVICE_TOKEN
+        generateValue: true
+      - key: MEMORY_ADMIN_TOKEN
+        generateValue: true
+      - key: MEMORY_ENABLED
+        value: "true"
+      - key: MEMORY_DB_PATH
+        value: /data/nostromo_memory.sqlite3
+      - key: REALTIME_MODEL
+        value: gpt-realtime-2.1
+      - key: REALTIME_VOICE
+        value: marin
+      - key: WEBSOCKET_PROTOCOL_VERSION
+        value: "1"
+      - key: LOG_LEVEL
+        value: INFO

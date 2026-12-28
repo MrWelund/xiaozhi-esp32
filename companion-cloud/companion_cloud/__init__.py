@@ -1,0 +1,1 @@
+"""NOSTROMO CLOUD gateway prototype."""
