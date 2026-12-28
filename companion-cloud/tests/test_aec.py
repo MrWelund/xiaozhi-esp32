@@ -34,7 +34,7 @@ def test_reference_cache_handles_32bit_timestamp_wraparound():
     reference = np.zeros(960, dtype="<i2")
     aec = TimestampedEchoSuppressor()
     aec.remember_reference(0xFFFFFFF0, reference.tobytes())
-    assert aec._matching_reference(0x00000010) is not None
+    assert len(aec._candidate_references(0x00000010)) == 1
 
 
 def test_reference_cache_is_bounded():
