@@ -1,6 +1,11 @@
 #include "nostromo_ble.h"
 
+#ifdef CONFIG_NOSTROMO_BLE_GATT
+
 #include <cstring>
+
+#include "application.h"
+#include "boards/common/board.h"
 
 #include <esp_bt.h>
 #include <esp_bt_main.h>
@@ -200,6 +205,12 @@ void OnGattEvent(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
                 const size_t copied = length > kMaxMessageLength ? kMaxMessageLength : length;
                 memcpy(message, param->write.value, copied);
                 ESP_LOGI(TAG, "BLE RX (%u bytes): %s", static_cast<unsigned>(copied), message);
+                Application::GetInstance().Schedule([]() {
+                    Display* display = Board::GetInstance().GetDisplay();
+                    if (display != nullptr) {
+                        display->ShowNotification("BLE: сообщение получено");
+                    }
+                });
                 NotifyAck("NOSTROMO: received");
             }
 
@@ -308,3 +319,16 @@ esp_err_t NostromoBle::Start() {
     ESP_LOGI(TAG, "BLE GATT startup requested");
     return ESP_OK;
 }
+
+#else
+
+esp_err_t NostromoBle::Start() {
+    return ESP_OK;
+}
+
+NostromoBle& NostromoBle::GetInstance() {
+    static NostromoBle instance;
+    return instance;
+}
+
+#endif  // CONFIG_NOSTROMO_BLE_GATT
