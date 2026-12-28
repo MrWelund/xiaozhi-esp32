@@ -7,20 +7,26 @@ This folder is an isolated server-side prototype. It does not alter the NOSTROMO
 - Device-compatible OTA configuration at `POST /xiaozhi/ota/`.
 - Device-allowlisted, Bearer-authenticated Xiaozhi-compatible WebSocket endpoint at `/xiaozhi/v1/`.
 - Protocol v1 raw-Opus packet transport (the OTA response deliberately pins version 1).
-- Opus 16 kHz mono ↔ PCM16 24 kHz mono conversion.
-- OpenAI Realtime speech-to-speech session with semantic VAD.
-- Input and output speech transcripts stored as per-device cloud memory.
-- SQLite persistence with device isolation, idempotent event writes, context replay, and authenticated per-device memory deletion.
+- Opus 16 kHz mono ↔ PCM16 24 kHz mono conversion using streaming sample-rate converters.
+- OpenAI Realtime speech-to-speech session with semantic VAD and Russian input transcription.
+- Persistent per-device conversation transcripts plus explicit long-term facts.
+- Realtime tools for saving a non-sensitive fact and searching saved facts.
+- Owner-only API to inspect or delete one device's memory.
 - Docker packaging and automated protocol, audio, memory and enrollment tests.
 
 ## Cloud memory
 
-The gateway stores **text transcripts only**; raw microphone and speaker audio are not written to disk. The first memory layer is episodic: recent user and assistant utterances are restored as context when the device reconnects. Assistant utterances are saved only after a response completes; cancelled/partial responses are discarded. Realtime input transcription is provided by a separate transcription model and has its own usage/billing.
+NOSTROMO has two memory layers:
+
+1. **Conversation memory.** The gateway stores text transcripts of user and assistant turns. Raw microphone and speaker audio are never written to disk. Assistant turns are saved only after a response completes; cancelled/partial responses are discarded.
+2. **Long-term facts.** Realtime exposes `remember_fact` and `search_memory` tools. The model can save stable preferences, project details, workflows, interests and goals, and search these facts in later conversations. Duplicate facts are updated rather than multiplied.
+
+The memory tool instructions prohibit storing credentials, passwords, API keys, exact addresses, or sensitive categories such as health, religion, politics, sexuality and finances. This is a prototype guardrail, not a substitute for review before public multi-user deployment.
 
 Memory settings:
-- `MEMORY_ENABLED=true` enables transcript persistence (default).
+- `MEMORY_ENABLED=true` enables memory (default).
 - `MEMORY_DB_PATH=/data/nostromo_memory.sqlite3` selects the SQLite database.
-- `MEMORY_ADMIN_TOKEN` is a separate secret (minimum 32 characters) for the owner-only deletion endpoint.
+- `MEMORY_ADMIN_TOKEN` is a separate secret (minimum 32 characters) for the owner-only administration endpoints.
 
 The Docker image exposes `/data` as a volume. Use a persistent named volume, for example:
 
@@ -31,7 +37,15 @@ docker run --env-file .env -v nostromo-memory:/data -p 8000:8000 nostromo-cloud
 
 The database is plaintext SQLite. Keep its volume private and use encrypted storage at the hosting-provider level before storing real conversations. Disable memory with `MEMORY_ENABLED=false`.
 
-Delete one device's records using the separate admin token:
+Inspect one enrolled device's memory:
+
+```bash
+curl 'https://<your-host>/admin/memory' \
+  -H "Authorization: Bearer $MEMORY_ADMIN_TOKEN" \
+  -H "Device-Id: AA:BB:CC:DD:EE:FF"
+```
+
+Delete all memory for one enrolled device:
 
 ```bash
 curl -X DELETE 'https://<your-host>/admin/memory' \
@@ -39,7 +53,7 @@ curl -X DELETE 'https://<your-host>/admin/memory' \
   -H "Device-Id: AA:BB:CC:DD:EE:FF"
 ```
 
-Semantic fact extraction, memory search beyond the recent transcript window, and an owner-facing memory browser are not included yet.
+The admin API only returns or deletes data for a MAC address in the configured allowlist. Semantic fact extraction is model-driven; the memory schema and tool handlers are deterministic, but the live model's decisions about when to save/search still require real-device evaluation.
 
 ## Requirements
 
@@ -103,15 +117,15 @@ NOSTROMO ESP32 (existing firmware, Opus 16 kHz)
        | HTTPS OTA configuration + WSS /xiaozhi/v1/
        v
 NOSTROMO CLOUD gateway
-       | Opus decode / resample / PCM16 24 kHz
+       | Opus decode / streaming resample / PCM16 24 kHz
        v
-OpenAI Realtime API (speech-to-speech, semantic VAD)
+OpenAI Realtime API (speech-to-speech, semantic VAD, memory tools)
        |
-       | audio + transcript events
+       | audio + transcript events + memory function calls
        v
 NOSTROMO CLOUD gateway
-       | SQLite per-device memory (text only)
-       | resample / Opus encode / binary protocol v1
+       | SQLite per-device transcripts and long-term facts
+       | streaming resample / Opus encode / protocol v1
        v
 NOSTROMO ESP32 speaker + unchanged Orb Renderer
 ```
