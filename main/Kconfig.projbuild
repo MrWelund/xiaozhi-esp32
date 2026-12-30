@@ -1136,6 +1136,21 @@ menu "WiFi Configuration Method"
             The provisioning client must support ffdhe3072, SHA-256, and AES-CTR.
 endmenu
 
+config NOSTROMO_NAV_BLE
+    bool "NOSTROMO navigation BLE (experimental, NimBLE)"
+    default n
+    depends on BOARD_TYPE_NOSTROMO
+    depends on BT_ENABLED && BT_NIMBLE_ENABLED
+    depends on BT_NIMBLE_ROLE_PERIPHERAL && BT_NIMBLE_GATT_SERVER
+    depends on BT_NIMBLE_GAP_SERVICE
+    depends on !USE_ESP_BLUFI_WIFI_PROVISIONING
+    help
+        Development-only GATT service for navigation. No pairing or encryption
+        yet. Enable Bluetooth and select the NimBLE host first.
+        BLE starts only after Wi-Fi is connected and the device is idle.
+        Do not flash yet: esp-wifi-connect sets WIFI_PS_NONE during
+        conversations, which is reported to crash with Bluetooth enabled.
+
 config AUDIO_DEBUG_UDP_SERVER
     string "Audio Debug UDP Server Address"
     default "192.168.2.100:8000"

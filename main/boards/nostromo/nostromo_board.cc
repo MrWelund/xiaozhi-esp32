@@ -6,6 +6,9 @@
 #include "config.h"
 #include "orb/orb_display.h"
 #include "orb/orb_level.h"
+#ifdef CONFIG_NOSTROMO_NAV_BLE
+#include "nav/nav_gate.h"
+#endif
 
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -106,6 +109,12 @@ public:
         InitializeSpi();
         InitializeDisplay();
         InitializeButtons();
+#ifdef CONFIG_NOSTROMO_NAV_BLE
+        const esp_err_t nav_err = nostromo::nav::StartBleWhenSafe();
+        if (nav_err != ESP_OK) {
+            ESP_LOGE(TAG, "Navigation BLE gate not started: %s", esp_err_to_name(nav_err));
+        }
+#endif
     }
 
     virtual AudioCodec* GetAudioCodec() override {

@@ -1,0 +1,79 @@
+name: Build NOSTROMO navigation (experimental)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - nostromo-nav-v1
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (nav BLE ${{ matrix.ble }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ble: ['off', 'on']
+    container:
+      image: espressif/idf:v6.1.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Правит config.json только на сборочной машине, не в репозитории.
+      - name: Enable navigation BLE
+        if: matrix.ble == 'on'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          path = "main/boards/nostromo/config.json"
+          cfg = json.load(open(path))
+          cfg["builds"][0]["sdkconfig_append"] += [
+              "CONFIG_BT_ENABLED=y",
+              "CONFIG_BT_NIMBLE_ENABLED=y",
+              "CONFIG_NOSTROMO_NAV_BLE=y",
+          ]
+          json.dump(cfg, open(path, "w"), indent=4)
+          PY
+
+      - name: Build Russian firmware
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          python scripts/build.py nostromo --language ru-RU
+
+      # Без этой проверки Kconfig мог бы молча отбросить опцию.
+      - name: Check effective configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s sdkconfig
+          test -s build/compile_commands.json
+          test -s build/merged-binary.bin
+          symbols="BT_ENABLED BT_NIMBLE_ENABLED BT_NIMBLE_ROLE_PERIPHERAL BT_NIMBLE_GATT_SERVER BT_NIMBLE_GAP_SERVICE NOSTROMO_NAV_BLE"
+          grep -qx "CONFIG_BOARD_TYPE_NOSTROMO=y" sdkconfig
+          if [ "${{ matrix.ble }}" = "on" ]; then
+            for s in $symbols; do
+              grep -qx "CONFIG_$s=y" sdkconfig || { echo "missing CONFIG_$s"; exit 1; }
+            done
+            grep -q "nav/nav_ble.cc" build/compile_commands.json
+            grep -q "nav/nav_gate.cc" build/compile_commands.json
+          else
+            for s in BT_NIMBLE_ENABLED NOSTROMO_NAV_BLE; do
+              if grep -qx "CONFIG_$s=y" sdkconfig; then echo "unexpected CONFIG_$s"; exit 1; fi
+            done
+            if grep -qE "nav/nav_(ble|gate).cc" build/compile_commands.json; then
+              echo "nav module compiled with BLE off"; exit 1
+            fi
+          fi
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: NOSTROMO-nav-ble-${{ matrix.ble }}
+          path: build/merged-binary.bin
+          if-no-files-found: error
